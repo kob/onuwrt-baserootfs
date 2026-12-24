@@ -1,0 +1,13 @@
+--- a/package/base-files/files/etc/rc.common
++++ b/package/base-files/files/etc/rc.common
+@@ -100,6 +100,10 @@
+ 	return 0
+ }
+ 
++service_data() {
++	return 0
++}
++
+ service_running() {
+ 	local instance="${1:-*}"
+ 

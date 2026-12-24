@@ -1,0 +1,13 @@
+--- a/target/linux/armsr/base-files/etc/inittab
++++ b/target/linux/armsr/base-files/etc/inittab
+@@ -2,9 +2,8 @@
+ ::shutdown:/etc/init.d/rcS K shutdown
+ ttyAMA0::askfirst:/usr/libexec/login.sh
+ @GRUB_SERIAL@::askfirst:/usr/libexec/login.sh
+-tty1::askfirst:/usr/libexec/login.sh
++tty0::askfirst:/usr/libexec/login.sh
+ hvc0::askfirst:/usr/libexec/login.sh
+ ttymxc0::askfirst:/usr/libexec/login.sh
+ ttymxc1::askfirst:/usr/libexec/login.sh
+ ttymxc2::askfirst:/usr/libexec/login.sh
+-ttySC0::askfirst:/usr/libexec/login.sh
