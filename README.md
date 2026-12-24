@@ -27,7 +27,7 @@ bash scripts/build-base.sh
 
 ## 交接给整合源
 
-每次发 Release 时把 `artifacts/*` 发布；整合源 `xg040-firmware` 按 `BASE_VERSION`
+每次发 Release 时把 `artifacts/*` 发布；整合源 `onuwrt-firmware` 按 `BASE_VERSION`
 拉取并校验 `BASE_ROOTFS_SHA256` 后，解包到 `image/base-artifact/rootfs` 再做装配。
 
 ## 升级官源 / 补丁漂移

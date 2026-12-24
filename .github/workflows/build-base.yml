@@ -42,11 +42,26 @@ jobs:
           path: artifacts/*
           retention-days: 90
 
+      - name: Read BASE_VERSION
+        run: echo "BASE_VERSION=$(grep '^BASE_VERSION=' upstream.lock | cut -d= -f2)" >> "$GITHUB_ENV"
+
       - name: Publish release
         if: github.event.inputs.publish_release == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.run_number }}
-          name: XG040 Base ${{ github.run_number }}
+          tag_name: ${{ env.BASE_VERSION }}
+          name: XG040 Base ${{ env.BASE_VERSION }}
           files: artifacts/*
           generate_release_notes: true
+
+      - name: Trigger firmware rebuild on new base release
+        if: github.event.inputs.publish_release == 'true'
+        env:
+          CROSS_REPO_TOKEN: ${{ secrets.BASE_REPO_TOKEN }}
+        run: |
+          curl -fsSL -X POST \
+            -H "Authorization: Bearer $CROSS_REPO_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "Content-Type: application/json" \
+            https://api.github.com/repos/kob/onuwrt-firmware/actions/workflows/build-firmware.yml/dispatches \
+            -d '{"ref":"xg040gmd&tf","inputs":{"pon_variant":"both","base_version":"${{ env.BASE_VERSION }}"}}'
