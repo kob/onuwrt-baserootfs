@@ -4,7 +4,7 @@
 set -e
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 source "$REPO/upstream.lock"
-WORK=${WORK:-/mnt/build2/immortalwrt-base}
+WORK=${WORK:-$REPO/.work/immortalwrt-base}
 OUT="$REPO/artifacts"
 mkdir -p "$OUT"
 

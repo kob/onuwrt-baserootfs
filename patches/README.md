@@ -1,78 +1,60 @@
-# v2 patch 层说明
+# 补丁层说明
+
+本目录保存 XG-040G 相对官方 ImmortalWrt 24.10 的自研补丁。
+`scripts/apply-overlay.sh` 会按顺序把它们应用到官源树（`patch -p1 --batch --forward`，已应用自动识别为 `ALREADY_APPLIED`），
+并生成 `artifacts/BASE-MANIFEST.txt` 记录每个补丁的 SHA256。
 
 ## 基线
 
-`patches/target/` 下 patch 的基线是主线 `immortalwrt24.10` **HEAD 原版**
-（`target/linux/armsr/` 下对应文件），目标是我方 XG-040G 自研版。
+- `patches/target/` 的基线是 ImmortalWrt `openwrt-24.10` 官方树中的 `target/linux/armsr/` 对应文件。
+- `patches/packages/base-files/` 的基线是官方 `package/base-files/` 对应文件。
+- 上游 commit 由 `../upstream.lock` 的 `UPSTREAM_COMMIT` 锁定。
 
-生成方式（`gen_l2_patch.sh`）：
+生成补丁的方式（示例）：
+
 ```bash
-git show HEAD:target/linux/armsr/<src> > base
-diff -u --label a/target/linux/armsr/<src> --label b/target/linux/armsr/<src> base ours > patch
+git -C <官源树> show <UPSTREAM_COMMIT>:target/linux/armsr/<文件> > base
+diff -u --label a/target/linux/armsr/<文件> --label b/target/linux/armsr/<文件> base <我们的版本> > 100-xg040-<说明>.patch
 ```
 
-## 清单（L2 armsr 自研，4 项）
+## 清单
 
-| patch | 内容 | md5 |
-|---|---|---|
-| `100-xg040-platform-sh.patch` | XG-040G sysupgrade 平台脚本（FIT/HDR2 校验、mtd2/mtd3 写入、mtd4 保留、不保留配置 rm upper） | `21294d55f2366590c082930aaee29dd6` |
-| `100-xg040-inittab.patch` | tty1 → tty0（串口），删 ttySC0 | `89621ff48665cfd1aa374567594f495f` |
-| `100-xg040-gpio-switches.patch` | ten64 GPIO 基址固定 368（去掉主线按内核版本选 640 的分支） | `79276c52b7af1c8f92dc638b9b758e5c` |
-| `100-xg040-config-6.6.patch` | 加 `# CONFIG_ACPI_FPDT/FFH is not set`（适配 040） | `6d58a284cbb3c9ad604ce9df49e56b1c` |
+### target/linux/armsr（5 个）
 
-## 验证状态（2026-11-30）
+| 补丁 | 内容 |
+|---|---|
+| `100-xg040-config-6.6.patch` | 关闭 `CONFIG_ARM64_ERRATUM_3194386`、`CONFIG_DRM_FBDEV_*`、`CONFIG_ACPI_FPDT/FFH` 等（适配 040 平台） |
+| `100-xg040-gpio-switches.patch` | ten64 GPIO 基址固定 368（去掉主线按内核版本选 640 的分支） |
+| `100-xg040-inittab.patch` | `tty1` → `tty0`（串口控制台），删 `ttySC0` |
+| `100-xg040-platform-sh.patch` | XG-040G sysupgrade 平台脚本（FIT/HDR2 校验、mtd2/mtd3 写入、保留 mtd4、不保留配置时清理 overlay） |
+| `101-xg040-abi-align.patch` | 打开 `PERF_EVENTS` / `MODULES_TREE_LOOKUP` / `KPROBES` / `FUNCTION_ERROR_INJECTION`，使 `struct module` 布局与原厂 ko 对齐（`this_module` 0x4c0） |
 
-4/4 patch 已对主线 HEAD 原版做 `patch -p1 --dry-run` 全部 PASS，
-并用真实 `patch -p1` 应用后与目标文件逐字节比对（cmp）全部 MATCH。
+### package/base-files（6 个）
 
-验证脚本：`tools/verify_l2_patch.sh`（本地）→ `/home/kob/verify_l2_patch.sh`（VM）。
+| 补丁 | 内容 |
+|---|---|
+| `100-passwd.patch` | 增加 `dnsmasq`（uid 453）、`telnetadmin`（uid 0）用户 |
+| `101-group.patch` | 增加 `dnsmasq` 组 |
+| `102-shadow.patch` | root 密码 hash、增加 `ctuser` |
+| `103-rc-common-service-data.patch` | 增加 `service_data()`（原厂 `procd.sh` 依赖） |
+| `104-profile.patch` | 重写 profile（`/fhrom` PATH、`LD_LIBRARY_PATH`、`TZ=CST-8`） |
+| `105-banner.patch` | 品牌化登录 banner |
 
-## 内核树说明（重要）
+## 验证
 
-内核 6.6.23 树（`target/linux/generic/` + `include/kernel-6.6`）是**固定资产**，
-不在此 patch 层管理。它是"主线 6.6.159 回退到 6.6.23"的整棵源码树同步，
-377 个删除无法用正向 patch 表达，故整体固化、不随主线 pull。
-主线更新时只更新用户态包与构建框架，内核树不变。
+```bash
+# 只预检（不修改官源树）
+UPSTREAM=<官源树> bash scripts/apply-overlay.sh --check
 
-## 当前构建路径
+# 真实应用后与目标文件逐字节比对（cmp）确认
+UPSTREAM=<官源树> bash scripts/apply-overlay.sh
+```
 
-v2 骨架当前 `target/linux/armsr/` 是完整的我方版（已含上述 4 项自研），
-patch 用于**审计与主线更新时重放验证**，不改变当前构建路径。
-未来若要切换到"主线 armsr 原版 + 构建时 patch 注入"，
-需额外验证 config-6.6 拆分为 armv7/armv8 的结构差异（暂不做）。
+- 每次升级 `UPSTREAM_COMMIT` 后都应重跑 `--check`。
+- 若出现 `FAIL`：按新基线重新生成对应补丁，更新本文件清单与 `apply-overlay.sh` 的顺序（如有新增）。
 
----
+## 内核树说明
 
-## L3 标准包 patch（2026-11-30 完成）
-
-### 甄别结论（base-files 31 差异 → 6 真自研 + 25 版本差异丢弃）
-
-**真自研 6 项**（patch 保留）：
-| patch | 内容 | md5 |
-|---|---|---|
-| `100-passwd.patch` | +dnsmasq(uid453)、+telnetadmin(uid0) | `ffc626f58e51c268f47df6baea8b4af5` |
-| `101-group.patch` | +dnsmasq | `3c21b6915bf0cfbc199f009fd2fe9255` |
-| `102-shadow.patch` | root 密码 hash、+ctuser | `6899320d198438049342861148300a31` |
-| `103-rc-common-service-data.patch` | `service_data()`（onu-vendor-blob-base/procd.sh 依赖，不可丢） | `6661d79a142795058fc5a6f0372e25b9` |
-| `104-profile.patch` | 整文件重写（/fhrom PATH、LD_LIBRARY_PATH、TZ=CST-8） | `e0472085400eb20a6b3d5373e6efbb18` |
-| `105-banner.patch` | OpenWrt 经典 banner（品牌化） | `6a846dc934b26e41d1cec55587383fe5` |
-
-**丢弃 25 项**（纯主线版本差异，用主线新版）：hosts/boot/led/ula/ipcalc/login.sh/
-config_generate/sysctl.conf/os-release/80_mount_root 及所有 lib/functions*、preinit、
-upgrade、sysupgrade、image-config.in、Makefile 等。
-
-### 注入机制
-
-base-files 是**无源码包**（`PKG_FLAGS:=nonshared`，`cp ./files/*` 直接安装，无 quilt 源码 patch 流程）；
-其它标准包是源码包。统一采用 **v2 独立副本 + patch 层 + 应用脚本**：
-1. v2 从主线复制 9 个标准包新版目录（24M，主线零改动）；
-2. 自研改动存 `patches/packages/<pkg>/`；
-3. `image/apply-patches.sh`：主线 pull 后刷新标准包 + 重放全部 patch（幂等）。
-
-脚本已实测：刷新 9 包 → 应用 6 patch → telnetadmin/service_data marker OK。
-
-### 验证状态
-
-6/6 patch 对主线新版 `patch -p1` 真实应用后与目标逐字节 `cmp` MATCH；
-应用到 v2 后 6 文件与旧 SDK 逐字节 MATCH；defconfig 后
-`dnsmasq-full/ip-full/libuci-lua` 三符号恢复 `=y`（v2 .config 已恢复原始版）。
+`target/linux/armsr/config-6.6` 等 target 侧文件由本补丁层管理；
+`target/linux/generic/` 与 `include/kernel-6.6` 属于固定资产（与官方 6.6.23 对齐），
+不随主线 pull 更新，也不在本补丁层管理。主线更新时只更新用户态包与构建框架。
