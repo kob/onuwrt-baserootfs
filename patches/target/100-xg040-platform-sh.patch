@@ -31,7 +31,10 @@
 -RAMFS_COPY_BIN="/usr/sbin/blkid"
 +RAMFS_COPY_BIN="/usr/sbin/blkid /sbin/mtd /usr/sbin/ubiupdatevol /usr/sbin/ubiattach /bin/dd /usr/bin/hexdump"
 +
-+XG040_MAINIMG_MTD="mtd6"
++# NOTE: mtd-utils resolves a non-/dev argument as a /proc/mtd *label*, so
++# "mtd6" fails with "Could not open mtd device" while "/dev/mtd6" works.
++# The partition label is "mainimg"; the absolute char-device path is safest.
++XG040_MAINIMG_MTD="/dev/mtd6"
 +XG040_MAINIMG_LEN=$((0x2e00000))
 +XG040_KERNEL_LEN=$((0x600000))
 +XG040_ROOTFS_MAX=$((0x2800000))
@@ -167,9 +170,20 @@
 +
 +	# mtd6 is the ONLY writable partition; write the whole mainimg in one shot.
 +	echo "sysupgrade: writing mainimg to $XG040_MAINIMG_MTD (mtd3+mtd4 alias)"
++	[ -c "$XG040_MAINIMG_MTD" ] || {
++		echo "sysupgrade: $XG040_MAINIMG_MTD missing (mtdchar not available)" >&2
++		return 1
++	}
 +	/sbin/mtd erase "$XG040_MAINIMG_MTD" || return 1
 +	/sbin/mtd -n write "$image" "$XG040_MAINIMG_MTD" || return 1
 +	sync
++	# Read the header back: a silent short write used to leave the old rootfs
++	# in place, so an upgrade could "succeed" without changing anything.
++	if ! /sbin/mtd verify "$image" "$XG040_MAINIMG_MTD" >/dev/null 2>&1; then
++		echo "sysupgrade: verify failed after write (header mismatch)" >&2
++		return 1
++	fi
++	echo "sysupgrade: mainimg written and verified on $XG040_MAINIMG_MTD"
 +	return 0
  }
  
