@@ -1,0 +1,180 @@
+--- a/package/base-files/files/lib/preinit/80_mount_root
++++ b/package/base-files/files/lib/preinit/80_mount_root
+@@ -34,7 +34,7 @@
+ }
+ 
+ do_mount_root() {
+-	mount_root start "$(compose_rootfs_mount_options)"
++	/bin/sh /sbin/xg040-mount-root start "$(compose_rootfs_mount_options)"
+ 	boot_run_hook preinit_mount_root
+ 	[ -f /sysupgrade.tgz -o -f /tmp/sysupgrade.tar ] && {
+ 		echo "- config restore -"
+--- /dev/null
++++ b/package/base-files/files/sbin/xg040-mount-root
+@@ -0,0 +1,166 @@
++#!/bin/sh
++# [xg040] OpenWrt mount_root replacement.
++# The vendor kernel registers each UBI device with its own dynamic major ("ubiN"),
++# so fstools' "/dev/ubiN_V" node path cannot be opened (EINVAL). Mount the
++# rootfs_data volume by name (ubiN:rootfs_data) and pivot to a full overlay root.
++#
++# IMPORTANT: if data UBI attach/rootfs_data mount/overlay fails, NEVER block boot.
++# Fall back to a volatile tmpfs overlay (RAM) so OpenWrt/procd/netifd still bring
++# up br0/SSH for on-device troubleshooting. /rom keeps the squashfs for inspection;
++# changes in the RAM overlay are lost on reboot (marker /dev/.overlay_tmpfs).
++T=xg040-ubi
++say() { echo "[xg040-mount] $1" > /dev/console 2>/dev/null; logger -t $T "$1" 2>/dev/null; }
++case "$1" in
++    done) exit 0 ;;
++esac
++grep -q ' overlay ' /proc/mounts 2>/dev/null && exit 0
++
++OVL_REASON=""
++
++# $1 = ubifs|tmpfs ; overlayfs already mounted on /mnt. Pivot and never stop boot.
++pivot_overlay() {
++    local kind="$1"
++    mkdir -p /mnt/rom 2>/dev/null
++    if ! pivot_root /mnt /mnt/rom 2>/dev/null; then
++        say "pivot_root FAILED ($kind); continuing with read-only rootfs"
++        umount /mnt 2>/dev/null
++        return 1
++    fi
++    cd / 2>/dev/null
++    mkdir -p /proc /sys /dev /tmp /overlay 2>/dev/null
++    mount -o move /rom/proc /proc 2>/dev/null || mount -t proc proc /proc 2>/dev/null
++    mount -o move /rom/sys /sys 2>/dev/null || mount -t sysfs sysfs /sys 2>/dev/null
++    if ! mount -o move /rom/dev /dev 2>/dev/null; then
++        if ! mount -o bind /rom/dev /dev 2>/dev/null; then
++            mount -t tmpfs tmpfs /dev 2>/dev/null
++            for s in "null c 1 3" "zero c 1 5" "urandom c 1 9" "random c 1 8" "kmsg c 1 11" "console c 5 1" "tty c 5 0"; do
++                set -- $s; mknod /dev/$1 $2 $3 $4 2>/dev/null
++            done
++            chmod 666 /dev/null /dev/zero /dev/urandom /dev/random 2>/dev/null
++            chmod 600 /dev/kmsg 2>/dev/null
++        fi
++    fi
++    if ! mount -o move /rom/tmp /tmp 2>/dev/null; then
++        mount -o bind /rom/tmp /tmp 2>/dev/null || mount -t tmpfs tmpfs /tmp 2>/dev/null
++    fi
++    if grep -q ' /rom/overlay ' /proc/mounts 2>/dev/null; then
++        mkdir -p /overlay 2>/dev/null
++        mount -o move /rom/overlay /overlay 2>/dev/null
++    fi
++    # sanity check only; never stop boot here
++    if cat /proc/cmdline >/dev/null 2>&1 && [ -e /sys/kernel ] && \
++       dd if=/dev/urandom bs=1 count=1 >/dev/null 2>&1 && [ -x /sbin/mount_root ]; then
++        if [ "$kind" = "ubifs" ]; then
++            say "overlay ON (pivot): /=overlayfs /rom=old squashfs upper=ubi${ud}:rootfs_data"
++            touch /dev/.ubi_ready 2>/dev/null
++            echo "confirmed" > /etc/xg040-ovl-confirmed 2>/dev/null
++        else
++            say "WARNING: $OVL_REASON; tmpfs RAM overlay ON (volatile): /=overlayfs /rom=old squashfs"
++            echo "XG040 WARNING: data overlay unavailable ($OVL_REASON); running with RAM overlay (NOT persistent). br0/SSH still available." > /dev/console 2>/dev/null
++            echo "tmpfs" > /etc/xg040-ovl-mode 2>/dev/null
++            echo "tmpfs" > /dev/.overlay_tmpfs 2>/dev/null
++        fi
++    else
++        say "overlay post-pivot sanity check skipped ($kind)"
++    fi
++    return 0
++}
++
++# Overlay unavailable: never stop boot; pivot a tmpfs overlay so br0/SSH come up.
++ram_fallback() {
++    OVL_REASON="$1"
++    say "WARNING: $1; falling back to tmpfs overlay (RAM) so boot continues and br0/SSH come up"
++    umount /mnt 2>/dev/null
++    umount /overlay 2>/dev/null
++    if ! mount -t tmpfs -o size=64M,mode=0755 tmpfs /overlay 2>/dev/null; then
++        say "WARNING: tmpfs overlay setup failed; continuing with read-only rootfs (boot continues)"
++        return 1
++    fi
++    mkdir -p /overlay/upper /overlay/work 2>/dev/null
++    if ! mount -t overlay overlay -o lowerdir=/,upperdir=/overlay/upper,workdir=/overlay/work /mnt 2>/dev/null; then
++        say "WARNING: overlay(tmpfs) mount at /mnt failed; continuing with read-only rootfs (boot continues)"
++        umount /overlay 2>/dev/null
++        return 1
++    fi
++    if ! pivot_overlay tmpfs; then
++        say "WARNING: tmpfs overlay pivot failed; continuing with read-only rootfs (boot continues)"
++        return 1
++    fi
++    return 0
++}
++
++fail_continue() {
++    ram_fallback "$1"
++    exit 0
++}
++
++mount --make-rprivate / 2>/dev/null
++
++# [chainloader 5-partition layout] rootfs_data is the UBI volume on mtd(data);
++RD_N=$(awk 'index($0,"\"data\""){sub(/^mtd/,"",$1);sub(/:$/,"",$1);print $1;exit}' /proc/mtd 2>/dev/null)
++[ -n "$RD_N" ] || RD_N=$(awk '/rootfs_data/{sub(/^mtd/,"",$1);sub(/:$/,"",$1);print $1;exit}' /proc/mtd 2>/dev/null)
++[ -n "$RD_N" ] || fail_continue "no data/rootfs_data mtd"
++
++# 1) data mtd -> ubi device -> rootfs_data volume
++ud=""
++for d in /sys/class/ubi/ubi[0-9]*; do
++    [ -f "$d/mtd_num" ] || continue
++    [ "$(cat "$d/mtd_num" 2>/dev/null)" = "$RD_N" ] || continue
++    n=${d##*/ubi}
++    for v in /sys/class/ubi/ubi${n}_*; do
++        [ -f "$v/name" ] || continue
++        [ "$(cat "$v/name" 2>/dev/null)" = "rootfs_data" ] || continue
++        ud=$n
++        break
++    done
++    [ -n "$ud" ] && break
++done
++[ -n "$ud" ] || fail_continue "rootfs_data ubi not ready (data UBI attach failed?)"
++
++if [ -f "/sys/class/ubi/ubi${ud}/dev" ]; then
++    _udv=$(sed 's/:/ /g' "/sys/class/ubi/ubi${ud}/dev")
++    MAJ=${_udv%% *}
++else
++    MAJ=""
++fi
++[ -n "$MAJ" ] || fail_continue "cannot read major for ubi${ud} from sysfs"
++
++RVIDX=""
++for _v in /sys/class/ubi/ubi${ud}_*; do
++    [ -f "$_v/name" ] || continue
++    [ "$(cat "$_v/name" 2>/dev/null)" = "rootfs_data" ] || continue
++    RVIDX=$(basename "$_v" | sed "s/^ubi${ud}_//")
++    break
++done
++[ -n "$RVIDX" ] || fail_continue "rootfs_data volume not found on ubi${ud}"
++
++VMJ=$MAJ; VMN=$((RVIDX + 1))
++if [ -f "/sys/class/ubi/ubi${ud}_${RVIDX}/dev" ]; then
++    _vdv=$(sed 's/:/ /g' "/sys/class/ubi/ubi${ud}_${RVIDX}/dev")
++    VMJ=${_vdv%% *}; VMN=${_vdv##* }
++fi
++[ -e /dev/ubi${ud}_${RVIDX} ] || mknod /dev/ubi${ud}_${RVIDX} c "$VMJ" "$VMN" 2>/dev/null
++say "rootfs_data vidx=${RVIDX} node=/dev/ubi${ud}_${RVIDX} (${VMJ}:${VMN})"
++
++# 2) mount ubifs at /overlay (by volume name; never format a mounted volume)
++if grep -q ' /overlay ' /proc/mounts 2>/dev/null; then
++    say "/overlay already mounted, reuse"
++elif ! mount -t ubifs ubi${ud}:rootfs_data /overlay 2>/dev/null; then
++    fail_continue "mount rootfs_data (ubifs) failed"
++fi
++mkdir -p /overlay/upper /overlay/work 2>/dev/null
++[ -L /overlay/.fs_state ] || ln -s 2 /overlay/.fs_state 2>/dev/null
++say "ubifs mounted (ubi${ud}:rootfs_data)"
++
++# 3) pivot_root to overlay root (ubifs; if this fails -> tmpfs fallback)
++OU=/overlay/upper
++OW=/overlay/work
++mkdir -p "$OU" "$OW" /mnt 2>/dev/null
++if ! mount -t overlay overlay -o lowerdir=/,upperdir=$OU,workdir=$OW /mnt 2>/dev/null; then
++    say "overlay mount at /mnt FAILED (ubifs upper)"
++    fail_continue "overlay mount at /mnt failed"
++fi
++if ! pivot_overlay ubifs; then
++    fail_continue "pivot_root failed (ubifs upper)"
++fi
++exit 0

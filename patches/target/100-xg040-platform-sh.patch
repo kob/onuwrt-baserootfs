@@ -1,124 +1,181 @@
 --- a/target/linux/armsr/base-files/lib/upgrade/platform.sh
 +++ b/target/linux/armsr/base-files/lib/upgrade/platform.sh
-@@ -1,165 +1,138 @@
+@@ -1,165 +1,157 @@
  # SPDX-License-Identifier: GPL-2.0-or-later
 +#
 +# XG-040G / 5855F sysupgrade platform support.
-+# Accepts the single main image produced by image/build-image.sh
-+# (onu-mainimg-40m.bin: HDR2 + FIT @0x2100), which spans:
-+#   image[0x000000..0x5fffff] -> mtd2 KernelA  (6 MiB)
-+#   image[0x600000..end]      -> mtd3 RootfsA  (<= 40 MiB)
-+# mtd4 rootfs_data (overlay), mtd5 reserve and mtd6 factory are preserved.
 +#
-+# Overlay layout (v31): squashfs(lower=/rom) + UBI overlay(upper=/overlay/upper).
-+# "Keep config"  : mtd4 untouched, config stays.
-+# "No keep config" (-n): reset by `rm -rf /overlay/upper/*` ONLY (never erase
-+#   the UBI container). UPGRADE_BACKUP is empty with -n and is the reliable
-+#   signal visible in stage2 (SAVE_CONFIG is only set in the parent process).
-+#   stage2 has umounted /overlay, so re-mount the ubifs volume, clear upper,
-+#   then umount. Reserve/factory volumes are never touched.
-+
-+RAMFS_COPY_BIN="/usr/sbin/blkid /sbin/mtd /bin/dd /usr/bin/hexdump"
-+
-+XG040_KERNEL_MTD="KernelA"
-+XG040_ROOTFS_MTD="RootfsA"
-+XG040_KERNEL_LEN=$((0x600000))
-+XG040_ROOTFS_MAX=$((0x2800000))
-+XG040_TOTAL_MAX=$((0x600000 + 0x2800000))
-+XG040_FIT_OFF=$((0x2100))
++# Writable flash layout (confirmed on hardware: mtd0-mtd5 are O_RDWR EACCES,
++# only mtd6 is writable):
++#   mtd0 bootloader  0x00000000..0x0007ffff  (512 KiB, RO)
++#   mtd1 romfile     0x00080000..0x000bffff  (256 KiB, RO)
++#   mtd2 chainloader 0x000c0000..0x001bffff  (1 MiB, RO)
++#   mtd3 kernel      0x001c0000..0x007bffff  (6 MiB, RO)
++#   mtd4 rootfs      0x007c0000..0x02fbffff  (40 MiB, RO)
++#   mtd5 data        0x02fc0000..0x0da3ffff  (~176 MiB, UBI rootfs_data)
++#   mtd6 mainimg     0x001c0000..0x02fbffff  (46 MiB, RW)
++#
++# mtd6 physically aliases mtd3+mtd4 (kernel 6 MiB + rootfs 40 MiB slot).
++# Therefore sysupgrade ONLY accepts a full "mainimg" (0x2e00000 bytes:
++# HDR2 + FIT @0x2100 + squashfs rootfs @0x600000 + padding) and writes it
++# as a whole to mtd6. Partial kernel/rootfs images cannot be flashed and are
++# rejected with an actionable message.
++#
++# Keep config   : mtd5 (UBI volume rootfs_data) untouched.
++# No keep config(-n): format/wipe the rootfs_data UBI volume via
++#                  `ubiupdatevol -t`; Linux 6.6 UBIFS auto-formats an empty
++#                  UBI volume on next mount (create_default_filesystem),
++#                  so the persistent overlay starts clean after reboot.
++#                  /sbin/firstboot does the same for Web UI "Reset Defaults".
  
 -RAMFS_COPY_BIN="/usr/sbin/blkid"
-+_xg040_u32be() {
-+	dd if="$1" bs=1 skip="$2" count=4 2>/dev/null | hexdump -v -e '4/1 "%02x"'
-+}
- 
--platform_check_image() {
--	local board=$(board_name)
--	local diskdev partdev diff
--	[ "$#" -gt 1 ] && return 1
-+_xg040_size() {
-+	wc -c < "$1" 2>/dev/null | tr -d ' \n'
-+}
- 
--	v "Board is ${board}"
-+# Find the UBI device number attached to mtd rootfs_data (4).
-+_xg040_rootfs_ubi() {
-+	local d n
-+	for d in /sys/class/ubi/ubi[0-9]*; do
-+		[ -f "$d/mtd_num" ] || continue
-+		[ "$(cat "$d/mtd_num" 2>/dev/null)" = "4" ] || continue
-+		n=${d##*/ubi}
-+		echo "$n"
-+		return 0
++RAMFS_COPY_BIN="/usr/sbin/blkid /sbin/mtd /usr/sbin/ubiupdatevol /usr/sbin/ubiattach /bin/dd /usr/bin/hexdump"
++
++XG040_MAINIMG_MTD="mtd6"
++XG040_MAINIMG_LEN=$((0x2e00000))
++XG040_KERNEL_LEN=$((0x600000))
++XG040_ROOTFS_MAX=$((0x2800000))
++XG040_FIT_OFF=$((0x2100))
++# FIT magic 0xd00dfeed stored big-endian -> little-endian hexdump word "edfe0dd0"
++XG040_FIT_MAGIC="edfe0dd0"
++XG040_SQFS_MAGIC="hsqs"
++
++# Locate the UBI device sitting on the "data" mtd (mtd5) and its rootfs_data
++# volume node (/dev/ubiN_V). /dev/ubiN_V creation is avoided (dynamic major).
++_xg040_rootfs_data_node() {
++	local mn ud v vn
++	mn=$(awk '$0 ~ /"data"/ {sub(/^mtd/,"",$1);sub(/:$/,"",$1);print $1;exit}' /proc/mtd)
++	[ -n "$mn" ] || return 1
++	# stage2 (initramfs) has no attached UBI yet; attach data mtd on demand.
++	if ! ls /sys/class/ubi/ubi[0-9]* >/dev/null 2>&1; then
++		[ -c /dev/ubi_ctrl ] || mknod /dev/ubi_ctrl c 10 59 2>/dev/null
++		/usr/sbin/ubiattach -m "$mn" >/dev/null 2>&1 || true
++		i=0
++		while [ "$i" -lt 30 ]; do
++			ls /sys/class/ubi/ubi[0-9]* >/dev/null 2>&1 && break
++			sleep 0.1
++			i=$((i + 1))
++		done
++	fi
++	for ud in /sys/class/ubi/ubi[0-9]*; do
++		[ -f "$ud/mtd_num" ] && [ "$(cat "$ud/mtd_num")" = "$mn" ] || continue
++		ud=${ud##*/ubi}
++		for v in /sys/class/ubi/ubi${ud}_*; do
++			[ -f "$v/name" ] && [ "$(cat "$v/name")" = "rootfs_data" ] || continue
++			vn=${v##*/ubi${ud}_}
++			node="/dev/ubi${ud}_${vn}"
++			if [ ! -c "$node" ] && [ -f "$v/dev" ]; then
++				IFS=: read -r maj min < "$v/dev"
++				mknod "$node" c "$maj" "$min" 2>/dev/null || true
++			fi
++			echo "$node"
++			return 0
++		done
 +	done
 +	return 1
 +}
- 
--	export_bootdevice && export_partdevice diskdev 0 || {
--		v "platform_check_image: Unable to determine upgrade device"
-+# "No keep config": clear only the upper directory contents on rootfs_data.
++
++# Wipe the rootfs_data UBI volume; UBIFS auto-formats it on next mount.
 +_xg040_reset_config() {
-+	local ud
-+	ud=$(_xg040_rootfs_ubi) || {
-+		v "rootfs_data UBI device not found; cannot reset config"
- 		return 1
- 	}
-+	mkdir -p /overlay 2>/dev/null
-+	# stage2 umounts /overlay; re-mount rw to reach the upper tree.
-+	if ! grep -q ' /overlay ' /proc/mounts 2>/dev/null; then
-+		mount -t ubifs "ubi${ud}:rootfs_data" /overlay 2>/dev/null || {
-+			v "cannot remount rootfs_data for config reset"
-+			return 1
-+		}
-+		_xg040_mounted=1
-+	fi
-+	mkdir -p /overlay/upper 2>/dev/null
-+	v "SAVE_CONFIG=0: rm -rf /overlay/upper/*"
-+	rm -rf /overlay/upper/* 2>/dev/null
++	local node
++	node=$(_xg040_rootfs_data_node) || {
++		echo "firstboot: rootfs_data UBI volume not found" >&2
++		return 1
++	}
++	umount /overlay 2>/dev/null || true
++	/usr/sbin/ubiupdatevol "$node" -t || {
++		echo "firstboot: ubiupdatevol -t $node failed" >&2
++		return 1
++	}
 +	sync
-+	[ "${_xg040_mounted:-0}" = "1" ] && umount /overlay 2>/dev/null
++	echo "firstboot: rootfs_data volume $node formatted"
 +	return 0
 +}
  
+ platform_check_image() {
+-	local board=$(board_name)
+-	local diskdev partdev diff
+-	[ "$#" -gt 1 ] && return 1
++	local image="$1" size magic hdr fit_tot total
+ 
+-	v "Board is ${board}"
++	[ -n "$image" ] || { echo "no image specified"; return 1; }
++	[ -f "$image" ] || { echo "image file not found: $image"; return 1; }
+ 
+-	export_bootdevice && export_partdevice diskdev 0 || {
+-		v "platform_check_image: Unable to determine upgrade device"
++	size=$(get_image_size "$image")
++	[ "$size" = "$XG040_MAINIMG_LEN" ] || {
++		echo "Invalid XG040 image size: $size (expected $XG040_MAINIMG_LEN = 0x2e00000)."
++		echo "Only a full mainimg (kernel + rootfs for mtd6) can be flashed; mtd3/mtd4 are read-only."
+ 		return 1
+ 	}
+ 
 -	get_partitions "/dev/$diskdev" bootdisk
-+platform_check_image() {
-+	local image="$1" size magic fit_total root_len
++	# 1. HDR2 header at offset 0: 01 00 64 aa 78 56 34 12
++	dd if="$image" bs=1 count=8 2>/dev/null | hexdump -v -e '1/4 "%08x "' | {
++		read -r hdr rest
++		[ "$hdr" = "aa640001" ] && [ "$rest" = "12345678" ]
++	} || { echo "Invalid XG040 HDR2 header"; return 1; }
  
 -	v "Extract boot sector from the image"
 -	get_image_dd "$1" of=/tmp/image.bs count=63 bs=512b
-+	[ "$#" -eq 1 ] || return 1
-+	[ -f "$image" ] || return 1
++	# 2. FIT (FDT) header at 0x2100: magic d00dfeed (LE word edfe0dd0),
++	#    totalsize fits inside the 6 MiB kernel slot
++	dd if="$image" bs=1 skip="$XG040_FIT_OFF" count=8 2>/dev/null | hexdump -v -e '2/4 "%08x "' | {
++		read -r magic fit_tot
++		total=$((XG040_FIT_OFF + fit_tot))
++		[ "$magic" = "$XG040_FIT_MAGIC" ] && [ "$total" -le "$XG040_KERNEL_LEN" ]
++	} || { echo "Invalid XG040 FIT header at 0x2100"; return 1; }
  
 -	get_partitions /tmp/image.bs image
-+	size=$(_xg040_size "$image")
-+	case "$size" in ''|*[!0-9]*) return 1 ;; esac
-+	[ "$size" -gt "$XG040_KERNEL_LEN" ] || return 1
-+	[ "$size" -le "$XG040_TOTAL_MAX" ] || return 1
++	# 3. squashfs magic at 0x600000 (rootfs slot start)
++	[ "$(dd if="$image" bs=1 skip="$XG040_KERNEL_LEN" count=4 2>/dev/null)" = "$XG040_SQFS_MAGIC" ] || {
++		echo "Invalid XG040 squashfs rootfs magic at 0x600000"
++		return 1
++	}
  
 -	#compare tables
 -	diff="$(grep -F -x -v -f /tmp/partmap.bootdisk /tmp/partmap.image)"
-+	magic=$(_xg040_u32be "$image" "$XG040_FIT_OFF")
-+	[ "$magic" = "d00dfeed" ] || return 1
++	echo "Valid XG040 mainimg ($size bytes, FIT @0x2100, rootfs @0x600000) -> mtd6"
++	return 0
++}
  
 -	rm -f /tmp/image.bs /tmp/partmap.bootdisk /tmp/partmap.image
-+	fit_total=$(_xg040_u32be "$image" $((XG040_FIT_OFF + 4)))
-+	case "$fit_total" in ''|*[!0-9a-fA-F]*) return 1 ;; esac
-+	fit_total=$((0x$fit_total))
-+	[ $((XG040_FIT_OFF + fit_total)) -eq "$size" ] || return 1
++platform_pre_upgrade() {
++	return 0
++}
  
 -	if [ -n "$diff" ]; then
 -		v "Partition layout has changed. Full image will be written."
 -		ask_bool 0 "Abort" && exit 1
 -		return 0
--	fi
--}
-+	root_len=$((size - XG040_KERNEL_LEN))
-+	[ "$root_len" -le "$XG040_ROOTFS_MAX" ] || return 1
++platform_do_upgrade() {
++	local image="$1" keep_config
++
++	platform_check_image "$image" || return 1
++
++	case "$CONF_TAR" in
++		*"$UPGRADE_BACKUP"*) keep_config=1 ;;
++		*) keep_config=0 ;;
++	esac
++
++	if [ "$keep_config" -eq 0 ]; then
++		echo "firstboot: resetting configuration (formatting rootfs_data volume)"
++		_xg040_reset_config || return 1
+ 	fi
++
++	# mtd6 is the ONLY writable partition; write the whole mainimg in one shot.
++	echo "sysupgrade: writing mainimg to $XG040_MAINIMG_MTD (mtd3+mtd4 alias)"
++	/sbin/mtd erase "$XG040_MAINIMG_MTD" || return 1
++	/sbin/mtd -n write "$image" "$XG040_MAINIMG_MTD" || return 1
++	sync
++	return 0
+ }
  
--platform_copy_config() {
+ platform_copy_config() {
 -	local partdev parttype=ext4
-+	v "XG040 main image OK: size=$size fit=$fit_total kernel=0x600000 rootfs=$root_len"
- 
+-
 -	if export_partdevice partdev 1; then
 -		part_magic_fat "/dev/$partdev" && parttype=vfat
 -		mount -t $parttype -o rw,noatime "/dev/$partdev" /mnt
@@ -126,14 +183,11 @@
 -		umount /mnt
 -	else
 -		v "ERROR: Unable to find partition to copy config data to"
-+	# validate_firmware_image() defines these helpers; sysupgrade --test does not.
-+	if type notify_firmware_test_result >/dev/null 2>&1; then
-+		notify_firmware_test_result "xg040_mainimg" 1
-+		VALID=1
- 	fi
+-	fi
 -
 -	sleep 5
--}
++	return 0
+ }
 -
 -# To avoid writing over any firmware
 -# files (e.g ubootefi.var or firmware/X/ aka EBBR)
@@ -171,40 +225,25 @@
 -
 -	umount "${NEW_ESP_DIR}"
 -	umount "${CUR_ESP_DIR}"
-+	return 0
- }
- 
- platform_do_upgrade() {
+-}
+-
+-platform_do_upgrade() {
 -	local board=$(board_name)
 -	local diskdev partdev diff
-+	local image="$1" size
- 
+-
 -	export_bootdevice && export_partdevice diskdev 0 || {
 -		v "platform_do_upgrade: Unable to determine upgrade device"
 -		return 1
 -	}
-+	platform_check_image "$image" || return 1
-+	size=$(_xg040_size "$image")
- 
-+	rm -f /tmp/xg040-kernel.bin /tmp/xg040-rootfs.bin
-+	v "Splitting XG040 main image..."
-+	dd if="$image" of=/tmp/xg040-kernel.bin bs=1M count=6 conv=fsync || return 1
-+	dd if="$image" of=/tmp/xg040-rootfs.bin bs=1M skip=6 conv=fsync || return 1
- 	sync
- 
+-
+-	sync
+-
 -	if [ "$UPGRADE_OPT_SAVE_PARTITIONS" = "1" ]; then
 -		get_partitions "/dev/$diskdev" bootdisk
 -
 -		v "Extract boot sector from the image"
 -		get_image_dd "$1" of=/tmp/image.bs count=63 bs=512b
-+	v "Writing KernelA (mtd2)..."
-+	mtd erase "$XG040_KERNEL_MTD" || return 1
-+	mtd -n write /tmp/xg040-kernel.bin "$XG040_KERNEL_MTD" || return 1
-+
-+	v "Writing RootfsA (mtd3)..."
-+	mtd erase "$XG040_ROOTFS_MTD" || return 1
-+	mtd -n write /tmp/xg040-rootfs.bin "$XG040_ROOTFS_MTD" || return 1
- 
+-
 -		get_partitions /tmp/image.bs image
 -
 -		#compare tables
@@ -227,17 +266,10 @@
 -		# Separate removal and addtion is necessary; otherwise, partition 1
 -		# will be missing if it overlaps with the old partition 2
 -		partx -a - "/dev/$diskdev"
-+	rm -f /tmp/xg040-kernel.bin /tmp/xg040-rootfs.bin
-+	sync
- 
+-
 -		return 0
-+	# UPGRADE_BACKUP empty => sysupgrade -n => no keep config.
-+	if [ -z "${UPGRADE_BACKUP:-}" ]; then
-+		_xg040_reset_config || v "WARN: config reset failed"
- 	fi
-+	return 0
-+}
- 
+-	fi
+-
 -	#iterate over each partition from the image and write it to the boot disk
 -	while read part start size; do
 -		if export_partdevice partdev $part; then
@@ -271,8 +303,4 @@
 -	# Provide time for the storage medium to flush before system reset
 -	# (despite the sync/umount it appears NVMe etc. do it in the background)
 -	sleep 5
-+# Config lives in mtd4 upper; rewriting only mtd2/mtd3 keeps it by default.
-+# No-op: reset (when requested) is handled in platform_do_upgrade above.
-+platform_copy_config() {
-+	:
- }
+-}
