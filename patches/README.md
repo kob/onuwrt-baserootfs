@@ -19,7 +19,7 @@ diff -u --label a/target/linux/armsr/<文件> --label b/target/linux/armsr/<文�
 
 ## 清单
 
-### target/（5 个，直接 patch 官源树）
+### target/（4 个，直接 patch 官源树）
 
 | 补丁 | 内容 |
 |---|---|
@@ -27,7 +27,6 @@ diff -u --label a/target/linux/armsr/<文件> --label b/target/linux/armsr/<文�
 | `100-xg040-gpio-switches.patch` | ten64 GPIO 基址固定 368（去掉主线按内核版本选 640 的分支） |
 | `100-xg040-inittab.patch` | `tty1` → `tty0`（串口控制台），删 `ttySC0` |
 | `100-xg040-platform-sh.patch` | XG-040G sysupgrade 平台脚本：仅接受 0x2e00000 字节完整 mainimg（HDR2 + FIT@0x2100 + hsqs@0x600000），整包写入唯一可写的 `mtd6`（mtd3+mtd4 物理别名，mtd0–mtd5 硬件只读）；`-n` 时对 `rootfs_data` UBI 卷执行 `ubiupdatevol -t` 恢复出厂；修复原 229 行 CRLF 导致 ash 解析失败、`/sbin/mtd-musl` 不存在等问题 |
-| `101-xg040-abi-align.patch` | 打开 `PERF_EVENTS` / `MODULES_TREE_LOOKUP` / `KPROBES` / `FUNCTION_ERROR_INJECTION`，使 `struct module` 布局与原厂 ko 对齐（`this_module` 0x4c0） |
 
 ### package/base-files（8 个，直接 patch 官源树）
 
@@ -73,7 +72,7 @@ UPSTREAM=<官源树> bash scripts/apply-overlay.sh
 因此 `scripts/build-base.sh` 在导出底座 tar 前会显式执行：
 
 1. 删除 `$R/lib/modules/6.6.*`（上游按 `include/kernel-6.6` 编出的 6.6.159/6.6.163 等 in-tree ko）；
-2. 注入本仓 `files/lib/modules/6.6.23/` 下的 16 个自有 ko（按官方 6.6.23 + `101-xg040-abi-align.patch`
+2. 注入本仓 `files/lib/modules/6.6.23/` 下的 16 个自有 ko（按官方 6.6.23 + `100-xg040-config-6.6.patch` 中的 ABI 对齐配置
    ABI 对齐厂商内核，含 `nf_tproxy_shim.ko`，vermagic `6.6.23 SMP mod_unload aarch64`）。
 
 `UPSTREAM_COMMIT` 只决定用户态包与构建框架的版本；顶到 `openwrt-24.10` HEAD
