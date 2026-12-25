@@ -3,9 +3,13 @@
 XG-040G 光猫（Airoha AN7581 / EN7581，arm64）的 **ImmortalWrt 底座构建源**。
 
 本仓库不 fork ImmortalWrt 完整源码树，只保存「自定义配置 + 少量自研补丁 + 构建脚本 + CI」。
-构建时按 `upstream.lock` 锁定官方 ImmortalWrt 24.10 的指定 commit，在官源树上叠加 config 与 patch，
+构建时按 `upstream.lock` 锁定官方 ImmortalWrt 25.12 的指定 commit，在官源树上叠加 config 与 patch，
 产出一个可复用的 **base rootfs**（tar.gz），交给整合源 [`onuwrt-firmware`](https://github.com/kob/onuwrt-firmware)
 叠加原厂 vendorroot、自研包与镜像装配。
+
+> `upgrade/25.12` 分支采用 **fast-rootfs**：设备启动的是 mainimg FIT 里的厂商闭源 6.6.23 内核，
+> 25.12 上游内核（6.12.122）的 vmlinux、镜像与 in-tree ko 均不上设备，构建时直接跳过，
+> 只编用户态包并注入本仓 `files/lib/modules/6.6.23/` 的 ABI 对齐 ko。
 
 ## 设计原则
 
@@ -19,30 +23,28 @@ XG-040G 光猫（Airoha AN7581 / EN7581，arm64）的 **ImmortalWrt 底座构建
 | 路径 | 说明 |
 |---|---|
 | `upstream.lock` | 上游官源定位：`UPSTREAM_URL` / `UPSTREAM_BRANCH` / `UPSTREAM_COMMIT`、`SEED_CONFIG`、`BASE_VERSION` |
-| `configs/xg040g-base.config` | 纯净 ImmortalWrt 基座 seed：armsr/armv8（aarch64_generic）、argon 主题 + 中文、zerotier、procd/netifd/ubus/rpcd/busybox/opkg/firewall4/dnsmasq-full，以及 nf-conntrack/nat/flow/tproxy/socket 等 kmod；不编 initramfs |
+| `configs/xg040g-base.config` | 纯净 ImmortalWrt 基座 seed：armsr/armv8（aarch64_generic）、argon 主题 + 中文、zerotier、procd/netifd/ubus/rpcd/busybox/opkg/firewall4/dnsmasq-full、mtd-utils；25.12 保持 opkg（`# CONFIG_USE_APK is not set`）；不编 initramfs、不选 kmod（ko 由 build-base.sh 注入） |
 | `configs/xg040g-base-vendor.config` | 同上，另加 `CONFIG_PACKAGE_onu-vendor-root=y`（原厂态进 `/vendorroot` 的形态） |
 | `configs/xg040g.config` | 型号相关自研包选择：`luci-app-onu`、`onu-rpcd`、`onu-init`、`onu-mcast`、`onu-vendor-blob-common`、`onu-vendor-blob-xg040g` |
-| `patches/target/*.patch` | 对 `target/linux/armsr` 的自研补丁（5 个） |
-| `patches/packages/base-files/*.patch` | 对 `package/base-files` 的自研补丁（6 个） |
+| `patches/target/*.patch` | 对 `target/linux/armsr` 的自研补丁（3 个） |
+| `patches/packages/base-files/*.patch` | 对 `package/base-files` 的自研补丁（8 个） |
 | `patches/README.md` | 补丁基线、清单与生成 / 验证方法 |
 | `scripts/apply-overlay.sh` | 在官源树上应用 patch + seed config，并生成 `artifacts/BASE-MANIFEST.txt`；`--check` 仅做预检 |
-| `scripts/build-base.sh` | 拉取官源（或复用已有树）→ 套 overlay → feeds → `make world` → 导出 base rootfs |
+| `scripts/build-base.sh` | 拉取官源（或复用已有树）→ feeds → 套 overlay → fast-rootfs（`prepare target/compile package/compile` + `package/install`）→ 注入 6.6.23 ko → 导出 base rootfs |
 | `.github/workflows/build-base.yml` | 云端构建、上传 artifact、发布 Release、触发整合源 |
 | `.gitattributes` / `.gitignore` | 换行与忽略规则 |
 
 ## 补丁清单
 
-### target/linux/armsr（5 个）
+### target/linux/armsr（3 个）
 
 | 补丁 | 作用 |
 |---|---|
-| `100-xg040-config-6.6.patch` | 关闭 `CONFIG_ARM64_ERRATUM_3194386`、`CONFIG_DRM_FBDEV_*`、`CONFIG_ACPI_FPDT/FFH` 等（适配 040 平台） |
-| `100-xg040-gpio-switches.patch` | ten64 GPIO 基址固定为 368（去掉主线按内核版本分支到 640 的逻辑） |
+| `100-xg040-gpio-switches.patch` | ten64 GPIO 基址固定为 376/377/378/379/369/373（去掉主线按内核版本分支到 640 的逻辑，适配 6.6.23） |
 | `100-xg040-inittab.patch` | 串口控制台 `tty1` → `tty0`，去掉 `ttySC0` |
-| `100-xg040-platform-sh.patch` | XG-040G sysupgrade 平台脚本：FIT/HDR2 校验、mtd2/mtd3 写入、保留 mtd4、不保留配置时清理 overlay |
-| `101-xg040-abi-align.patch` | 打开 `PERF_EVENTS` / `MODULES_TREE_LOOKUP` / `KPROBES` / `FUNCTION_ERROR_INJECTION`，使 `struct module` 布局与原厂 ko 对齐（`this_module` 0x4c0） |
+| `100-xg040-platform-sh.patch` | XG-040G sysupgrade 平台脚本：仅接受完整 mainimg，整包写入 `/dev/mtd6`，`mtd verify` 回读校验，不保留配置时 `ubiupdatevol -t` 清 `rootfs_data` |
 
-### package/base-files（6 个）
+### package/base-files（8 个）
 
 | 补丁 | 作用 |
 |---|---|
@@ -52,8 +54,17 @@ XG-040G 光猫（Airoha AN7581 / EN7581，arm64）的 **ImmortalWrt 底座构建
 | `103-rc-common-service-data.patch` | 增加 `service_data()`（原厂 `procd.sh` 依赖） |
 | `104-profile.patch` | 重写 profile（`/fhrom` PATH、`LD_LIBRARY_PATH`、`TZ=CST-8`） |
 | `105-banner.patch` | 品牌化登录 banner |
+| `106-xg040-firstboot.patch` | 恢复出厂直接 `ubiupdatevol -t` 擦除 `rootfs_data`，不走 `jffs2reset` |
+| `107-xg040-mount-root.patch` | 新增 `/sbin/xg040-mount-root` 按卷名挂 UBI，失败回落 tmpfs RAM overlay |
 
-> 补丁基线：`patches/target` 对应官方 `target/linux/armsr`；`patches/packages/base-files` 对应官方 `package/base-files`。
+### package/network/services/odhcpd（1 个包内补丁）
+
+| 补丁 | 作用 |
+|---|---|
+| `0001-config-keep-inuse-interface-over-reload.patch` | 回移植 `openwrt/odhcpd` `fad2c8b4`，修复 reload 时 link-down 接口被释放导致 RA/DHCPv6/DHCPv4 不恢复 |
+
+> 补丁基线：`patches/target` 对应官方 `target/linux/armsr`；`patches/packages/base-files` 对应官方 `package/base-files`；
+> `patches/packages/<包路径>/*.patch` 由 `apply-overlay.sh` 复制到官源对应包的 `patches/`，构建该包时应用。
 > 升级官源 commit 后先跑 `--check`；出现 `FAIL` 时按新基线重新生成补丁。
 
 ## 构建
@@ -68,7 +79,7 @@ XG-040G 光猫（Airoha AN7581 / EN7581，arm64）的 **ImmortalWrt 底座构建
 
 ```bash
 # 1) 准备官源树（任意路径，锁定 upstream.lock 中的 commit）
-git clone --branch openwrt-24.10 https://github.com/immortalwrt/immortalwrt.git ~/immortalwrt
+git clone --branch openwrt-25.12 https://github.com/immortalwrt/immortalwrt.git ~/immortalwrt
 git -C ~/immortalwrt checkout <UPSTREAM_COMMIT>
 
 # 2) 预检补丁（只读）
@@ -77,7 +88,7 @@ UPSTREAM=~/immortalwrt bash scripts/apply-overlay.sh --check
 # 3) 应用补丁 + seed config，并生成 artifacts/BASE-MANIFEST.txt
 UPSTREAM=~/immortalwrt bash scripts/apply-overlay.sh
 
-# 4) 全量构建并导出 base rootfs
+# 4) fast-rootfs 构建并导出 base rootfs（跳过上游内核镜像与 in-tree ko）
 #    WORK 可指定工作目录（默认：仓库内 .work/immortalwrt-base）
 WORK=~/immortalwrt bash scripts/build-base.sh
 ```

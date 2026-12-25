@@ -1,8 +1,10 @@
 # 底座源直接引用 ImmortalWrt 官源，不 fork 完整源码树
 # 本源只存：自定义 config + 自有 patch + 自有 6.6.23 ko 包 + 构建脚本 + CI
+# 25.12 分支：fast-rootfs 跳上游内核/ko 编译，rootfs 只取用户态与 base-files，
+# 设备启动厂商闭源 6.6.23 内核，ko 由本仓 files/lib/modules/6.6.23/ 注入。
 UPSTREAM_URL=https://github.com/immortalwrt/immortalwrt.git
-UPSTREAM_BRANCH=openwrt-24.10
-UPSTREAM_COMMIT=dddb32150f89291c0b68e58dfdf098bfee0691fa
+UPSTREAM_BRANCH=openwrt-25.12
+UPSTREAM_COMMIT=8ad73ba681cad9344e94cd4ca2093d681fe28471
 SEED_CONFIG=configs/xg040g-base.config
 # 底座产物版本号（每次可 Release 递增，整合源按此版本拉取）
-BASE_VERSION=base-20261225
+BASE_VERSION=base-20261225-2512
