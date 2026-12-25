@@ -11,7 +11,7 @@
  		echo "- config restore -"
 --- /dev/null
 +++ b/package/base-files/files/sbin/xg040-mount-root
-@@ -0,0 +1,166 @@
+@@ -0,0 +1,199 @@
 +#!/bin/sh
 +# [xg040] OpenWrt mount_root replacement.
 +# The vendor kernel registers each UBI device with its own dynamic major ("ubiN"),
@@ -114,6 +114,39 @@
 +RD_N=$(awk 'index($0,"\"data\""){sub(/^mtd/,"",$1);sub(/:$/,"",$1);print $1;exit}' /proc/mtd 2>/dev/null)
 +[ -n "$RD_N" ] || RD_N=$(awk '/rootfs_data/{sub(/^mtd/,"",$1);sub(/:$/,"",$1);print $1;exit}' /proc/mtd 2>/dev/null)
 +[ -n "$RD_N" ] || fail_continue "no data/rootfs_data mtd"
++
++# 0) preinit 阶段 vendor 的 onu_mount_rw.sh 还没跑：先把 data mtd attach 成 ubi，
++#    否则 /sys/class/ubi 为空，只能落到 RAM overlay（配置不持久）。
++[ -e /dev/ubi_ctrl ] || mknod /dev/ubi_ctrl c 10 127 2>/dev/null
++[ -e "/dev/mtd${RD_N}" ] || mknod "/dev/mtd${RD_N}" c 90 $((RD_N * 2)) 2>/dev/null
++command -v modprobe >/dev/null 2>&1 && modprobe ubi 2>/dev/null
++command -v modprobe >/dev/null 2>&1 && modprobe ubifs 2>/dev/null
++ubi_for_mtd() {
++    for d in /sys/class/ubi/ubi[0-9]*; do
++        [ -f "$d/mtd_num" ] || continue
++        [ "$(cat "$d/mtd_num" 2>/dev/null)" = "$RD_N" ] || continue
++        basename "$d" | sed 's/^ubi//'
++        return 0
++    done
++    return 1
++}
++if ! ubi_for_mtd >/dev/null 2>&1; then
++    if [ -x /usr/sbin/ubiattach ]; then
++        /usr/sbin/ubiattach /dev/ubi_ctrl -m "$RD_N" >/dev/null 2>&1 || \
++        /usr/sbin/ubiattach -m "$RD_N" >/dev/null 2>&1
++    else
++        say "ubiattach tool missing; cannot attach mtd${RD_N}"
++    fi
++    for _i in 1 2 3 4 5 6 7 8 9 10; do
++        ubi_for_mtd >/dev/null 2>&1 && break
++        sleep 0.1 2>/dev/null || sleep 1
++    done
++fi
++if ubi_for_mtd >/dev/null 2>&1; then
++    say "data mtd${RD_N} attached as ubi$(ubi_for_mtd)"
++else
++    say "WARN data mtd${RD_N} ubi attach failed"
++fi
 +
 +# 1) data mtd -> ubi device -> rootfs_data volume
 +ud=""
