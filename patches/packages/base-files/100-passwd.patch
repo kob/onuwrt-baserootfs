@@ -1,9 +1,0 @@
---- a/package/base-files/files/etc/passwd
-+++ b/package/base-files/files/etc/passwd
-@@ -3,3 +3,6 @@
- ftp:*:55:55:ftp:/home/ftp:/bin/false
- network:*:101:101:network:/var:/bin/false
- nobody:*:65534:65534:nobody:/var:/bin/false
-+ctuser:x:1000:1000:ct_user:/tmp/:/bin/ash
-+dnsmasq:x:453:453:dnsmasq:/var/run/dnsmasq:/bin/false
-+telnetadmin:$1$fh040$IhPVLkIMrqBZPOQMgtxU70:0:0:root:/tmp:/bin/sh

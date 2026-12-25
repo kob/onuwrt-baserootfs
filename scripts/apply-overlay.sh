@@ -1,5 +1,7 @@
 #!/bin/bash
-# apply-overlay.sh — 在 ImmortalWrt 官源树上套用我们的 config + patch
+# apply-overlay.sh — 在 ImmortalWrt 官源树上套用「编译所需」的 config + patch
+# 设备级 XG040 补丁（inittab/platform.sh/gpio-switches/firstboot/mount-root 等）
+# 已移至整合仓 onuwrt-firmware/patches/base-rootfs/，在底座 rootfs 解包后修整。
 # 用法：
 #   UPSTREAM=/path/to/immortalwrt bash scripts/apply-overlay.sh [--check]
 #   --check 只做 patch --dry-run 预检，不改任何文件
@@ -68,12 +70,19 @@ echo "package-patches: $pkg_ok"
 SEED=$(grep '^SEED_CONFIG=' "$REPO/upstream.lock" | cut -d= -f2)
 [ -f "$REPO/$SEED" ] || { echo "ERROR: seed 缺失: $REPO/$SEED"; exit 1; }
 cd "$UP"
-if [ ! -f .config ]; then
-    make defconfig >/dev/null
-fi
-cat "$REPO/$SEED" >> .config
+# 必须从 seed 单独起步：seed 自带 target 选择。若先 `make defconfig` 生成默认
+# target（mediatek/filogic）的 .config 再追加 seed，默认 target 的包（wpad/mt76/
+# u-boot-mt7981 等）会残留进 armsr 配置，defconfig 后也不会被清掉。
+if [ -f .config ]; then cp -f .config .config.bak; fi
+cp -f "$REPO/$SEED" .config
 make defconfig >/dev/null
-echo "seed config 已叠加: $SEED"
+echo "seed config 已作为 .config 起步并 defconfig: $SEED"
+
+# 2b) 保留 defconfig 完整的 kmod 依赖闭合：用户态包（firewall4/ppp/zerotier 等）
+#     会在 Kconfig 里 select PACKAGE_kmod-*，若事后单方面关掉 kmod，
+#     package/install 的 opkg 会因依赖缺失而失败。
+#     fast-rootfs 通过给 $(LINUX_DIR)/.config 提供空配置文件，让 include/kernel.mk
+#     自动把每个 kmod 编译成空 ipk 包（只满足依赖、不含 .ko），无需编译上游内核。
 
 # 3) 生成底座 manifest（交接给整合源）
 mkdir -p "$REPO/artifacts"

@@ -1,8 +1,0 @@
---- a/package/base-files/files/etc/group
-+++ b/package/base-files/files/etc/group
-@@ -9,3 +9,5 @@
- users:x:100:
- network:x:101:
- nogroup:x:65534:
-+ctuser:x:1000:
-+dnsmasq:x:453:

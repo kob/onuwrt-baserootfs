@@ -7,9 +7,10 @@ XG-040G 光猫（Airoha AN7581 / EN7581，arm64）的 **ImmortalWrt 底座构建
 产出一个可复用的 **base rootfs**（tar.gz），交给整合源 [`onuwrt-firmware`](https://github.com/kob/onuwrt-firmware)
 叠加原厂 vendorroot、自研包与镜像装配。
 
-> `upgrade/25.12` 分支采用 **fast-rootfs**：设备启动的是 mainimg FIT 里的厂商闭源 6.6.23 内核，
-> 25.12 上游内核（6.12.122）的 vmlinux、镜像与 in-tree ko 均不上设备，构建时直接跳过，
-> 只编用户态包并注入本仓 `files/lib/modules/6.6.23/` 的 ABI 对齐 ko。
+> `upgrade/25.12` 分支正常编译上游 6.12.122 内核与全部包（含 kmod）；
+> 设备启动的是 mainimg FIT 里的厂商闭源 6.6.23 内核，构建最后仍会把本仓
+> `files/lib/modules/6.6.23/` 的 ABI 对齐 ko 注入 rootfs 并清掉 6.12 模块。
+> seed 中显式关掉了 XG040（Airoha 光猫）用不到的其他 SoC 硬件驱动 kmod。
 
 ## 设计原则
 
@@ -23,14 +24,14 @@ XG-040G 光猫（Airoha AN7581 / EN7581，arm64）的 **ImmortalWrt 底座构建
 | 路径 | 说明 |
 |---|---|
 | `upstream.lock` | 上游官源定位：`UPSTREAM_URL` / `UPSTREAM_BRANCH` / `UPSTREAM_COMMIT`、`SEED_CONFIG`、`BASE_VERSION` |
-| `configs/xg040g-base.config` | 纯净 ImmortalWrt 基座 seed：armsr/armv8（aarch64_generic）、argon 主题 + 中文、zerotier、procd/netifd/ubus/rpcd/busybox/opkg/firewall4/dnsmasq-full、mtd-utils；25.12 保持 opkg（`# CONFIG_USE_APK is not set`）；不编 initramfs、不选 kmod（ko 由 build-base.sh 注入） |
+| `configs/xg040g-base.config` | 纯净 ImmortalWrt 基座 seed：armsr/armv8（aarch64_generic）、argon 主题 + 中文、zerotier、procd/netifd/ubus/rpcd/busybox/opkg/firewall4/dnsmasq-full、mtd-utils；25.12 保持 opkg（`# CONFIG_USE_APK is not set`）；不编 initramfs；显式关掉其他 SoC 硬件驱动 kmod；从 seed 单独 `cp .config && make defconfig` |
 | `configs/xg040g-base-vendor.config` | 同上，另加 `CONFIG_PACKAGE_onu-vendor-root=y`（原厂态进 `/vendorroot` 的形态） |
 | `configs/xg040g.config` | 型号相关自研包选择：`luci-app-onu`、`onu-rpcd`、`onu-init`、`onu-mcast`、`onu-vendor-blob-common`、`onu-vendor-blob-xg040g` |
 | `patches/target/*.patch` | 对 `target/linux/armsr` 的自研补丁（3 个） |
 | `patches/packages/base-files/*.patch` | 对 `package/base-files` 的自研补丁（8 个） |
 | `patches/README.md` | 补丁基线、清单与生成 / 验证方法 |
 | `scripts/apply-overlay.sh` | 在官源树上应用 patch + seed config，并生成 `artifacts/BASE-MANIFEST.txt`；`--check` 仅做预检 |
-| `scripts/build-base.sh` | 拉取官源（或复用已有树）→ feeds → 套 overlay → fast-rootfs（`prepare target/compile package/compile` + `package/install`）→ 注入 6.6.23 ko → 导出 base rootfs |
+| `scripts/build-base.sh` | 拉取官源（或复用已有树）→ feeds → 套 overlay → 编译内核 + 全部包（`prepare` + `package/compile` + `package/install`）→ 注入 6.6.23 ko → 导出 base rootfs |
 | `.github/workflows/build-base.yml` | 云端构建、上传 artifact、发布 Release、触发整合源 |
 | `.gitattributes` / `.gitignore` | 换行与忽略规则 |
 
@@ -88,7 +89,7 @@ UPSTREAM=~/immortalwrt bash scripts/apply-overlay.sh --check
 # 3) 应用补丁 + seed config，并生成 artifacts/BASE-MANIFEST.txt
 UPSTREAM=~/immortalwrt bash scripts/apply-overlay.sh
 
-# 4) fast-rootfs 构建并导出 base rootfs（跳过上游内核镜像与 in-tree ko）
+# 4) 编译内核 + 全部包并导出 base rootfs（最后注入 6.6.23 ko）
 #    WORK 可指定工作目录（默认：仓库内 .work/immortalwrt-base）
 WORK=~/immortalwrt bash scripts/build-base.sh
 ```
