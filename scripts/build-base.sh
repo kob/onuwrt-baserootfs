@@ -93,12 +93,14 @@ open(p, 'w').write(s)
 # 外部无线驱动（mt76 / ath10k-ct / rtl88* 等）用 STAMP_CONFIGURED_DEPENDS
 # 依赖 mac80211-backport/backport/autoconf.h；fast-rootfs 不编译 mac80211，
 # 该头文件不存在，会导致 `No rule to make target ... autoconf.h`。
-# 所有 kmod 已走空 ipk 分支，统一清空该构建期依赖。
+# 所有 kmod 已走空 ipk 分支，直接删掉该依赖（注意：不能只在规则前清空变量，
+# 因为 $(STAMP_CONFIGURED_DEPENDS) 在 $(call BuildPackage,...) 展开阶段
+# 就被求值成字面路径了，必须从规则行本身移除）。
 p = 'include/package.mk'
 s = open(p).read()
 anchor = '  $(STAMP_CONFIGURED): $(STAMP_PREPARED) $(STAMP_CONFIGURED_DEPENDS)\n'
 assert anchor in s
-s = s.replace(anchor, '  STAMP_CONFIGURED_DEPENDS :=\n' + anchor, 1)
+s = s.replace(anchor, '  $(STAMP_CONFIGURED): $(STAMP_PREPARED)\n', 1)
 open(p, 'w').write(s)
 PY
 make -j"$(nproc)" package/compile || make -j1 V=s package/compile
