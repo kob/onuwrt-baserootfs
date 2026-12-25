@@ -1,7 +1,7 @@
 # 底座源直接引用 ImmortalWrt 官源，不 fork 完整源码树
-# 本源只存：自定义 config + 自有 patch + 自有 6.6.23 ko 包 + 构建脚本 + CI
-# 25.12 分支：fast-rootfs 跳上游内核/ko 编译，rootfs 只取用户态与 base-files，
-# 设备启动厂商闭源 6.6.23 内核，ko 由本仓 files/lib/modules/6.6.23/ 注入。
+# 本源只存：自定义 config + 自有 patch + 构建脚本 + CI
+# 25.12 分支：正常编译内核与内核模块（kmod 闭包），产出 base rootfs；
+# 6.6.23 ko 包由 onuwrt-firmware 注入。
 UPSTREAM_URL=https://github.com/immortalwrt/immortalwrt.git
 UPSTREAM_BRANCH=openwrt-25.12
 UPSTREAM_COMMIT=8ad73ba681cad9344e94cd4ca2093d681fe28471
