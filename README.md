@@ -8,8 +8,8 @@ XG-040G 光猫（Airoha AN7581 / EN7581，arm64）的 **ImmortalWrt 底座构建
 叠加原厂 vendorroot、自研包与镜像装配。
 
 > `upgrade/25.12` 分支正常编译上游 6.12.122 内核与全部包（含 kmod）；
-> 设备启动的是 mainimg FIT 里的厂商闭源 6.6.23 内核，构建最后仍会把本仓
-> `files/lib/modules/6.6.23/` 的 ABI 对齐 ko 注入 rootfs 并清掉 6.12 模块。
+> 设备启动的是 mainimg FIT 里的厂商闭源 6.6.23 内核，6.6.23 ABI 对齐 ko 包
+> 与 vendorroot 由整合源 `onuwrt-firmware` 注入，本仓库只负责产出纯净 base rootfs。
 > seed 中显式关掉了 XG040（Airoha 光猫）用不到的其他 SoC 硬件驱动 kmod。
 
 ## 设计原则
@@ -31,7 +31,7 @@ XG-040G 光猫（Airoha AN7581 / EN7581，arm64）的 **ImmortalWrt 底座构建
 | `patches/packages/base-files/*.patch` | 对 `package/base-files` 的自研补丁（8 个） |
 | `patches/README.md` | 补丁基线、清单与生成 / 验证方法 |
 | `scripts/apply-overlay.sh` | 在官源树上应用 patch + seed config，并生成 `artifacts/BASE-MANIFEST.txt`；`--check` 仅做预检 |
-| `scripts/build-base.sh` | 拉取官源（或复用已有树）→ feeds → 套 overlay → 编译内核 + 全部包（`prepare` + `package/compile` + `package/install`）→ 注入 6.6.23 ko → 导出 base rootfs |
+| `scripts/build-base.sh` | 拉取官源（或复用已有树）→ feeds → 套 overlay → 编译内核 + 全部包（`prepare` + `package/compile` + `package/install`）→ 导出 base rootfs |
 | `.github/workflows/build-base.yml` | 云端构建、上传 artifact、发布 Release、触发整合源 |
 | `.gitattributes` / `.gitignore` | 换行与忽略规则 |
 
@@ -89,7 +89,7 @@ UPSTREAM=~/immortalwrt bash scripts/apply-overlay.sh --check
 # 3) 应用补丁 + seed config，并生成 artifacts/BASE-MANIFEST.txt
 UPSTREAM=~/immortalwrt bash scripts/apply-overlay.sh
 
-# 4) 编译内核 + 全部包并导出 base rootfs（最后注入 6.6.23 ko）
+# 4) 编译内核 + 全部包并导出 base rootfs
 #    WORK 可指定工作目录（默认：仓库内 .work/immortalwrt-base）
 WORK=~/immortalwrt bash scripts/build-base.sh
 ```

@@ -1,5 +1,5 @@
 #!/bin/bash
-# build-base.sh — 拉官源 -> feeds -> 套 overlay -> 编译内核+全部包 -> 注入 6.6.23 ko -> 导出 base rootfs + manifest
+# build-base.sh — 拉官源 -> feeds -> 套 overlay -> 编译内核+全部包 -> 导出 base rootfs + manifest
 # 本地和 GitHub Actions 共用同一脚本
 set -e
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -54,7 +54,7 @@ UPSTREAM="$WORK" bash "$REPO/scripts/apply-overlay.sh"
 # 4) 正常编译：内核 + 全部包（含 kmod）
 #    设备启动的是 mainimg FIT 里的厂商闭源 6.6.23 内核，但 25.12 的 6.12.122 内核
 #    与 kmod 仍按正常流程编译（kmod 依赖内核符号/ABI，空包方案会导致依赖闭合失真）；
-#    设备实际加载的 6.6.23 ko 在步骤 5a 注入。
+#    本仓库只产出纯净 base rootfs，6.6.23 ko 与 vendorroot 由 onuwrt-firmware 注入。
 echo "=== 编译内核 + 全部包（含 kmod） ==="
 make -j"$(nproc)" prepare
 make -j"$(nproc)" package/compile || make -j1 V=s package/compile
@@ -63,13 +63,6 @@ make -j1 V=s package/install
 # 5) 导出底座 rootfs（打包成 tar.gz，交接给整合源）
 R="$WORK/build_dir/target-aarch64_generic_musl/root-armsr"
 [ -d "$R" ] || { echo "ERROR: rootfs 未生成: $R"; exit 1; }
-
-# 5a) 剔除上游 in-tree 内核/ko，注入我方 6.6.23 ABI 对齐 ko 包
-#     清掉 6.12 的 modules.builtin 空桩目录与任何上游 ko，避免混入不兼容 vermagic。
-rm -rf "$R/lib/modules"/6.*
-mkdir -p "$R/lib/modules/6.6.23"
-cp -a "$REPO/files/lib/modules/6.6.23/." "$R/lib/modules/6.6.23/"
-echo "=== 内核模块已对齐为自有 6.6.23 ko 包（$(ls "$R/lib/modules/6.6.23"/*.ko | wc -l) 个）==="
 
 tar -czf "$OUT/base-rootfs-$BASE_VERSION.tar.gz" -C "$R" .
 echo "BASE_ROOTFS_SHA256=$(sha256sum "$OUT/base-rootfs-$BASE_VERSION.tar.gz" | cut -d' ' -f1)" >> "$OUT/BASE-MANIFEST.txt"
