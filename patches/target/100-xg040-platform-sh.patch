@@ -1,6 +1,6 @@
 --- a/target/linux/armsr/base-files/lib/upgrade/platform.sh
 +++ b/target/linux/armsr/base-files/lib/upgrade/platform.sh
-@@ -1,165 +1,157 @@
+@@ -1,165 +1,171 @@
  # SPDX-License-Identifier: GPL-2.0-or-later
 +#
 +# XG-040G / 5855F sysupgrade platform support.
