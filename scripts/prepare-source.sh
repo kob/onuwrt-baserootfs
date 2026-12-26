@@ -1,7 +1,7 @@
 #!/bin/bash
-# apply-overlay.sh — 在 ImmortalWrt 官源树上套用我们的 config + patch
+# prepare-source.sh — 在 ImmortalWrt 官源树上应用 tree/target 补丁、设备补丁、包补丁与 seed config
 # 用法：
-#   UPSTREAM=/path/to/immortalwrt bash scripts/apply-overlay.sh [--check]
+#   UPSTREAM=/path/to/immortalwrt bash scripts/prepare-source.sh [--check]
 #   --check 只做 patch --dry-run 预检，不改任何文件
 set -e
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -11,12 +11,12 @@ UP=${UPSTREAM:-}
 CHECK=0
 [ "${1:-}" = "--check" ] && CHECK=1
 
-echo "=== 底座 overlay: $REPO -> $UP ==="
+echo "=== 底座 prepare-source: $REPO -> $UP ==="
 echo "官源 commit: $(git -C "$UP" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 
-# 1) patch 校验/应用（顺序：target -> packages/base-files，patch 头统一 a/... -p1）
+# 1) patch 校验/应用（顺序：tree(kmod 断链) -> target -> packages/base-files，统一 -p1）
 ok=0; fail=0
-for p in "$REPO"/patches/target/*.patch "$REPO"/patches/packages/base-files/*.patch; do
+for p in "$REPO"/patches/tree/*.patch "$REPO"/patches/target/*.patch "$REPO"/patches/packages/base-files/*.patch; do
     [ -f "$p" ] || continue
     rel=${p#"$REPO"/patches/}
     args="-p1 --batch --forward"
@@ -33,6 +33,7 @@ for p in "$REPO"/patches/target/*.patch "$REPO"/patches/packages/base-files/*.pa
         ok=$((ok+1))
     else
         echo "  FAIL $rel"
+        echo "$out" | sed 's/^/    /'
         fail=$((fail+1))
     fi
 done
@@ -51,8 +52,7 @@ while IFS= read -r p; do
     base=$(basename "$p")
     dest="$UP/package/$pkgdir/patches"
     if [ "$CHECK" -eq 1 ]; then
-        [ -f "$dest/$base" ] && cmp -s "$p" "$dest/$base" && st=0 || st=1
-        echo "  $([ "$st" -eq 0 ] && echo OK || echo MISSING) package/$pkgdir/patches/$base"
+        echo "  WOULD_INSTALL package/$pkgdir/patches/$base"
     else
         mkdir -p "$dest"
         cmp -s "$p" "$dest/$base" || cp "$p" "$dest/$base"
@@ -64,16 +64,43 @@ echo "package-patches: $pkg_ok"
 
 [ "$CHECK" -eq 1 ] && exit 0
 
-# 2) seed config 叠加（我们的自定义配置，不覆盖官源默认，只追加）
+# 1c) feed 包 Makefile 中的 kmod 依赖剥离（feeds install 之后、defconfig 之前执行）
+#     24.10 的 zerotier 仍写 DEPENDS:=...+kmod-tun...（25.12 上游已去掉），
+#     设备由厂商闭源 6.6.23 提供 tun（vendorroot/平台模块），不在底座里编 kmod。
+python3 - "$UP" <<'PYEOF'
+import os, re, sys
+up = sys.argv[1]
+targets = ["feeds/packages/net/zerotier/Makefile"]
+for rel in targets:
+    p = os.path.join(up, rel)
+    if not os.path.isfile(p):
+        print("  feed-dep: skip (not present):", rel)
+        continue
+    lines = open(p, encoding="utf-8").read().splitlines(True)
+    out = []
+    changed = 0
+    for ln in lines:
+        if ln.lstrip().startswith("DEPENDS") and "+kmod-" in ln:
+            nl = re.sub(r"\s*\+kmod-[A-Za-z0-9_.-]+", "", ln)
+            out.append(nl)
+            changed += 1
+        else:
+            out.append(ln)
+    if changed:
+        open(p, "w", encoding="utf-8").write("".join(out))
+        print("  feed-dep: stripped %d kmod dep line(s) from %s" % (changed, rel))
+    else:
+        print("  feed-dep: clean (no kmod dep):", rel)
+PYEOF
+
+# 2) seed config：直接作为 .config 起步并 defconfig（seed 自带 target 选择）
 SEED=$(grep '^SEED_CONFIG=' "$REPO/upstream.lock" | cut -d= -f2)
 [ -f "$REPO/$SEED" ] || { echo "ERROR: seed 缺失: $REPO/$SEED"; exit 1; }
 cd "$UP"
-if [ ! -f .config ]; then
-    make defconfig >/dev/null
-fi
-cat "$REPO/$SEED" >> .config
+if [ -f .config ]; then cp -f .config .config.bak; fi
+cp -f "$REPO/$SEED" .config
 make defconfig >/dev/null
-echo "seed config 已叠加: $SEED"
+echo "seed config 已作为 .config 起步并 defconfig: $SEED"
 
 # 3) 生成底座 manifest（交接给整合源）
 mkdir -p "$REPO/artifacts"
@@ -84,7 +111,7 @@ mkdir -p "$REPO/artifacts"
     echo "PACKAGE_PATCH_COUNT=$pkg_ok"
     echo "SEED_CONFIG=$SEED"
     echo "CONFIG_SHA256=$(sha256sum .config | cut -d' ' -f1)"
-    for p in "$REPO"/patches/target/*.patch "$REPO"/patches/packages/base-files/*.patch; do
+    for p in "$REPO"/patches/tree/*.patch "$REPO"/patches/target/*.patch "$REPO"/patches/packages/base-files/*.patch; do
         echo "PATCH_SHA256 ${p#"$REPO"/patches/} $(sha256sum "$p" | cut -d' ' -f1)"
     done
     while IFS= read -r p; do

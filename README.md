@@ -25,7 +25,7 @@ XG-040G 光猫（Airoha AN7581 / EN7581，arm64）的 **ImmortalWrt 底座构建
 | `patches/target/*.patch` | 对 `target/linux/armsr` 的自研补丁（5 个） |
 | `patches/packages/base-files/*.patch` | 对 `package/base-files` 的自研补丁（6 个） |
 | `patches/README.md` | 补丁基线、清单与生成 / 验证方法 |
-| `scripts/apply-overlay.sh` | 在官源树上应用 patch + seed config，并生成 `artifacts/BASE-MANIFEST.txt`；`--check` 仅做预检 |
+| `scripts/prepare-source.sh` | 在官源树上应用 patch + seed config，并生成 `artifacts/BASE-MANIFEST.txt`；`--check` 仅做预检 |
 | `scripts/build-base.sh` | 拉取官源（或复用已有树）→ 套 overlay → feeds → `make world` → 导出 base rootfs |
 | `.github/workflows/build-base.yml` | 云端构建、上传 artifact、发布 Release、触发整合源 |
 | `.gitattributes` / `.gitignore` | 换行与忽略规则 |
@@ -72,10 +72,10 @@ git clone --branch openwrt-24.10 https://github.com/immortalwrt/immortalwrt.git 
 git -C ~/immortalwrt checkout <UPSTREAM_COMMIT>
 
 # 2) 预检补丁（只读）
-UPSTREAM=~/immortalwrt bash scripts/apply-overlay.sh --check
+UPSTREAM=~/immortalwrt bash scripts/prepare-source.sh --check
 
 # 3) 应用补丁 + seed config，并生成 artifacts/BASE-MANIFEST.txt
-UPSTREAM=~/immortalwrt bash scripts/apply-overlay.sh
+UPSTREAM=~/immortalwrt bash scripts/prepare-source.sh
 
 # 4) 全量构建并导出 base rootfs
 #    WORK 可指定工作目录（默认：仓库内 .work/immortalwrt-base）
@@ -114,7 +114,7 @@ Actions → **Build XG040 ImmortalWrt Base** → Run workflow：
 ## 升级官源 / 发新底座
 
 1. 修改 `upstream.lock` 的 `UPSTREAM_COMMIT`（必要时 `UPSTREAM_BRANCH`）与 `BASE_VERSION`。
-2. `UPSTREAM=<官源树> bash scripts/apply-overlay.sh --check`；若有 `FAIL`，按新基线重新生成对应补丁并更新 `patches/README.md`。
+2. `UPSTREAM=<官源树> bash scripts/prepare-source.sh --check`；若有 `FAIL`，按新基线重新生成对应补丁并更新 `patches/README.md`。
 3. 本地 `bash scripts/build-base.sh` 验证，或直接在 Actions 触发构建发布。
 
 ## 许可与致谢

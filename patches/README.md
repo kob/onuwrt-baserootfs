@@ -1,7 +1,7 @@
 # 补丁层说明
 
 本目录保存 XG-040G 相对官方 ImmortalWrt 24.10 的自研补丁。
-`scripts/apply-overlay.sh` 会按顺序把它们应用到官源树（`patch -p1 --batch --forward`，已应用自动识别为 `ALREADY_APPLIED`），
+`scripts/prepare-source.sh` 会按顺序把它们应用到官源树（`patch -p1 --batch --forward`，已应用自动识别为 `ALREADY_APPLIED`），
 并生成 `artifacts/BASE-MANIFEST.txt` 记录每个补丁的 SHA256。
 
 ## 基线
@@ -43,7 +43,7 @@ diff -u --label a/target/linux/armsr/<文件> --label b/target/linux/armsr/<文�
 
 ### package/<路径>/patches（包内源码补丁，由 OpenWrt 构建系统编译该包时应用）
 
-目录结构镜像官源 `package/<路径>`；`scripts/apply-overlay.sh` 把其中的 `*.patch` 复制到官源树
+目录结构镜像官源 `package/<路径>`；`scripts/prepare-source.sh` 把其中的 `*.patch` 复制到官源树
 `package/<路径>/patches/`（按内容去重，幂等），并记入 `BASE-MANIFEST.txt` 的 `PACKAGE_PATCH_SHA256`。
 
 | 补丁 | 内容 |
@@ -54,14 +54,14 @@ diff -u --label a/target/linux/armsr/<文件> --label b/target/linux/armsr/<文�
 
 ```bash
 # 只预检（不修改官源树）
-UPSTREAM=<官源树> bash scripts/apply-overlay.sh --check
+UPSTREAM=<官源树> bash scripts/prepare-source.sh --check
 
 # 真实应用后与目标文件逐字节比对（cmp）确认
-UPSTREAM=<官源树> bash scripts/apply-overlay.sh
+UPSTREAM=<官源树> bash scripts/prepare-source.sh
 ```
 
 - 每次升级 `UPSTREAM_COMMIT` 后都应重跑 `--check`。
-- 若出现 `FAIL`：按新基线重新生成对应补丁，更新本文件清单与 `apply-overlay.sh` 的顺序（如有新增）。
+- 若出现 `FAIL`：按新基线重新生成对应补丁，更新本文件清单与 `prepare-source.sh` 的顺序（如有新增）。
 
 ## 内核与 ko 归属
 

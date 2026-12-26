@@ -1,0 +1,127 @@
+--- a/package/network/config/firewall4/Makefile
++++ b/package/network/config/firewall4/Makefile
+@@ -21,9 +21,6 @@
+   SECTION:=net
+   CATEGORY:=Base system
+   TITLE:=OpenWrt 4th gen firewall
+-  DEPENDS:= \
+-	+kmod-nft-core +kmod-nft-fib +kmod-nft-offload \
+-	+kmod-nft-nat +kmod-nft-fullcone \
+ 	+nftables-json \
+ 	+ucode +ucode-mod-fs +ucode-mod-ubus +ucode-mod-uci
+   EXTRA_DEPENDS:=ucode (>=2022.03.22)
+--- a/package/network/services/ppp/Makefile
++++ b/package/network/services/ppp/Makefile
+@@ -50,14 +50,14 @@
+ 
+ define Package/ppp
+ $(call Package/ppp/Default)
+-  DEPENDS:=+kmod-ppp +libpthread +shellsync +kmod-mppe
++  DEPENDS:= +libpthread +shellsync
+   TITLE:=PPP daemon
+   VARIANT:=default
+ endef
+ 
+ define Package/ppp-multilink
+ $(call Package/ppp/Default)
+-  DEPENDS:=+kmod-ppp
++  DEPENDS:=
+   TITLE:=PPP daemon (with multilink support)
+   VARIANT:=multilink
+ endef
+@@ -78,7 +78,7 @@
+ 
+ define Package/ppp-mod-pppoa
+ $(call Package/ppp/Default)
+-  DEPENDS:=@(PACKAGE_ppp||PACKAGE_ppp-multilink) +linux-atm +kmod-pppoa
++  DEPENDS:=@(PACKAGE_ppp||PACKAGE_ppp-multilink) +linux-atm
+   TITLE:=PPPoA plugin
+ endef
+ 
+@@ -88,7 +88,7 @@
+ 
+ define Package/ppp-mod-pppoe
+ $(call Package/ppp/Default)
+-  DEPENDS:=@(PACKAGE_ppp||PACKAGE_ppp-multilink) +kmod-pppoe
++  DEPENDS:=@(PACKAGE_ppp||PACKAGE_ppp-multilink)
+   TITLE:=PPPoE plugin
+ endef
+ 
+@@ -114,7 +114,7 @@
+ 
+ define Package/ppp-mod-pppol2tp
+ $(call Package/ppp/Default)
+-  DEPENDS:=@(PACKAGE_ppp||PACKAGE_ppp-multilink) +kmod-pppol2tp
++  DEPENDS:=@(PACKAGE_ppp||PACKAGE_ppp-multilink)
+   TITLE:=PPPoL2TP plugin
+ endef
+ 
+@@ -124,7 +124,7 @@
+ 
+ define Package/ppp-mod-pptp
+ $(call Package/ppp/Default)
+-  DEPENDS:=@(PACKAGE_ppp||PACKAGE_ppp-multilink) +kmod-pptp +kmod-mppe +resolveip
++  DEPENDS:=@(PACKAGE_ppp||PACKAGE_ppp-multilink) +resolveip
+   TITLE:=PPtP plugin
+ endef
+ 
+--- a/package/network/utils/nftables/Makefile
++++ b/package/network/utils/nftables/Makefile
+@@ -38,7 +38,7 @@
+   CATEGORY:=Network
+   SUBMENU:=Firewall
+   TITLE:=nftables userspace utility
+-  DEPENDS:=+kmod-nft-core +libnftnl
++  DEPENDS:= +libnftnl
+   URL:=http://netfilter.org/projects/nftables/
+   PROVIDES:=nftables
+ endef
+--- a/package/libs/libnetfilter-conntrack/Makefile
++++ b/package/libs/libnetfilter-conntrack/Makefile
+@@ -28,7 +28,7 @@
+ define Package/libnetfilter-conntrack
+   SECTION:=libs
+   CATEGORY:=Libraries
+-  DEPENDS:=+libnfnetlink +kmod-nf-conntrack-netlink +libmnl
++  DEPENDS:=+libnfnetlink +libmnl
+   TITLE:=API to the in-kernel connection tracking state table
+   URL:=http://www.netfilter.org/projects/libnetfilter_conntrack/
+   ABI_VERSION:=3
+--- a/package/emortal/automount/Makefile
++++ b/package/emortal/automount/Makefile
+@@ -20,15 +20,8 @@
+ define Package/automount
+   TITLE:=Mount autoconfig hotplug script.
+   MAINTAINER:=Lean
+-  DEPENDS:= \
+     +block-mount \
+     +e2fsprogs \
+-    +USB_SUPPORT:kmod-usb-storage \
+-    +USB_SUPPORT:kmod-usb-storage-extras \
+-    +(!TARGET_ramips&&USB_SUPPORT):kmod-usb-storage-uas \
+-    +kmod-fs-ext4 \
+-    +kmod-fs-exfat \
+-    +kmod-fs-vfat \
+     +ntfs3-mount
+   PKGARCH:=all
+ endef
+@@ -38,7 +31,7 @@
+   CATEGORY:=Utilities
+   SUBMENU:=Filesystem
+   TITLE:=NTFS mount script for Paragon NTFS3 driver
+-  DEPENDS:=+kmod-fs-ntfs3
++  DEPENDS:=
+   VARIANT:=ntfs3-mount
+   PKGARCH:=all
+ endef
+--- a/package/network/services/shellsync/Makefile
++++ b/package/network/services/shellsync/Makefile
+@@ -9,7 +9,7 @@
+ define Package/shellsync
+   CATEGORY:=Utilities
+   TITLE:=shellsync
+-  DEPENDS:=+libpthread +kmod-macvlan
++  DEPENDS:=+libpthread
+ endef
+ 
+ define Build/Prepare
