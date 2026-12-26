@@ -1,0 +1,28 @@
+--- a/include/target.mk
++++ b/include/target.mk
+@@ -53,7 +53,6 @@
+ 	dnsmasq-full \
+ 	firewall4 \
+ 	nftables \
+-	kmod-nft-offload \
+ 	odhcp6c \
+ 	odhcpd-ipv6only \
+ 	ppp \
+@@ -62,7 +61,6 @@
+ DEFAULT_PACKAGES.tweak:=\
+ 	block-mount \
+ 	default-settings-chn \
+-	kmod-nf-nathelper \
+ 	luci
+ 
+ ifneq ($(DUMP),)
+--- a/target/linux/armsr/Makefile
++++ b/target/linux/armsr/Makefile
+@@ -16,6 +16,6 @@
+ # blkid used for resolving PARTUUID
+ # in sysupgrade. vfat required for
+ # mounting ESP partition
+-DEFAULT_PACKAGES += blkid kmod-fs-vfat
++DEFAULT_PACKAGES += blkid
+ 
+ $(eval $(call BuildTarget))

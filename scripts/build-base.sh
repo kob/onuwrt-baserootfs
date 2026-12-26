@@ -1,5 +1,5 @@
 #!/bin/bash
-# build-base.sh — 拉官源 -> feeds -> 套 overlay -> 编译内核+全部包 -> 导出 base rootfs + manifest
+# build-base.sh — 拉官源 -> feeds -> 应用补丁与 seed config -> 编译内核+已选包 -> 清 6.12 kmod -> 导出纯净 base rootfs + manifest
 # 本地和 GitHub Actions 共用同一脚本
 set -e
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -40,7 +40,7 @@ fi
 # 25.12 上游新增 video feed，XG040 用不到；移除避免克隆/注册多余包
 sed -i '/^src-git video /d' feeds.conf.default
 
-# 2) feeds 必须在 apply-overlay（make defconfig 叠加 seed）之前：
+# 2) feeds 必须在 prepare-source（把 seed 作为 .config 起步并 defconfig）之前：
 #    seed 里的 luci-theme-argon / zerotier / luci-app-zerotier 等属于 feeds 包，
 #    只有 feeds install -a 建好 package/feeds/* 符号链后，make defconfig 才认得这些符号，
 #    否则会被静默丢弃。
@@ -48,21 +48,28 @@ echo "=== 更新并安装 feeds ==="
 ./scripts/feeds update -a
 ./scripts/feeds install -a
 
-# 3) 套用我们的 config + patch（内含 make defconfig 叠加 seed + 生成 manifest）
-UPSTREAM="$WORK" bash "$REPO/scripts/apply-overlay.sh"
+# 3) 应用补丁 + 套用 seed config（内含 make defconfig + 生成 manifest）
+UPSTREAM="$WORK" bash "$REPO/scripts/prepare-source.sh"
 
-# 4) 正常编译：内核 + 全部包（含 kmod）
-#    设备启动的是 mainimg FIT 里的厂商闭源 6.6.23 内核，但 25.12 的 6.12.122 内核
-#    与 kmod 仍按正常流程编译（kmod 依赖内核符号/ABI，空包方案会导致依赖闭合失真）；
-#    本仓库只产出纯净 base rootfs，6.6.23 ko 与 vendorroot 由 onuwrt-firmware 注入。
-echo "=== 编译内核 + 全部包（含 kmod） ==="
+# 4) 正常编译：内核 + 已选包
+#    设备启动的是 mainimg FIT 里的厂商闭源 6.6.23 内核，25.12 的 6.12.122 内核
+#    仍按正常流程编译；kmod 依赖链已由 patches/tree/100/101 在源头断开，defconfig
+#    不再选入 kmod 包。本仓库只产出纯净 base rootfs，6.6.23 ko 与 vendorroot 由
+#    onuwrt-firmware 注入。
+echo "=== 编译内核 + 已选包 ==="
 make -j"$(nproc)" prepare
 make -j"$(nproc)" package/compile || make -j1 V=s package/compile
 make -j1 V=s package/install
 
-# 5) 导出底座 rootfs（打包成 tar.gz，交接给整合源）
+# 5) 清包：移除 25.12 上游 kernel 包（硬编码 DEFAULT:=y，源头补丁管不到）及任何残留
+#    kmod-* 包（apk 元数据 / /lib/modules / /etc/modules.d 条目），并剥离剩余包依赖里
+#    的 kmod-*/kernel 引用（设备内核是厂商闭源 6.6.23）。
 R="$WORK/build_dir/target-aarch64_generic_musl/root-armsr"
 [ -d "$R" ] || { echo "ERROR: rootfs 未生成: $R"; exit 1; }
+echo "=== 清理 6.12 kmod/kernel 包 ==="
+python3 "$REPO/scripts/clean-kmod.py" "$R"
+
+# 6) 导出底座 rootfs（打包成 tar.gz，交接给整合源）
 
 tar -czf "$OUT/base-rootfs-$BASE_VERSION.tar.gz" -C "$R" .
 echo "BASE_ROOTFS_SHA256=$(sha256sum "$OUT/base-rootfs-$BASE_VERSION.tar.gz" | cut -d' ' -f1)" >> "$OUT/BASE-MANIFEST.txt"

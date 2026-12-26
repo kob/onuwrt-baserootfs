@@ -39,10 +39,10 @@ jobs:
             mainline/build_dir/host
             mainline/staging_dir/toolchain-*
             mainline/build_dir/toolchain-*
-          key: xg040-base-${{ runner.os }}-${{ hashFiles('upstream.lock') }}-${{ hashFiles('configs/xg040g-base.config') }}
+          key: xg040-base-25.12-${{ runner.os }}-${{ hashFiles('upstream.lock') }}-${{ hashFiles('configs/xg040g-base.config') }}
           restore-keys: |
-            xg040-base-${{ runner.os }}-${{ hashFiles('upstream.lock') }}-
-            xg040-base-${{ runner.os }}-
+            xg040-base-25.12-${{ runner.os }}-${{ hashFiles('upstream.lock') }}-
+            xg040-base-25.12-${{ runner.os }}-
 
       - name: Build base rootfs from official ImmortalWrt
         run: |
@@ -72,6 +72,7 @@ jobs:
 
       - name: Trigger firmware rebuild on new base release
         if: github.event.inputs.publish_release == 'true'
+        continue-on-error: true
         env:
           CROSS_REPO_TOKEN: ${{ secrets.BASE_REPO_TOKEN }}
         run: |
@@ -80,7 +81,7 @@ jobs:
             -H "Accept: application/vnd.github+json" \
             -H "Content-Type: application/json" \
             https://api.github.com/repos/kob/onuwrt-firmware/actions/workflows/build-firmware.yml/dispatches \
-            -d '{"ref":"upgrade/25.12","inputs":{"pon_variant":"both","base_version":"${{ env.BASE_VERSION }}"}}'
+            -d '{"ref":"25.12","inputs":{"pon_variant":"both","base_version":"${{ env.BASE_VERSION }}","publish_release":"false"}}'
 
       - name: Save build cache (even if build failed)
         if: always() && steps.build-cache.outputs.cache-hit != 'true'

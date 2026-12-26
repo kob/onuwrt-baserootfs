@@ -7,9 +7,13 @@ XG-040G 光猫（Airoha AN7581 / EN7581，arm64）的 **ImmortalWrt 底座构建
 产出一个可复用的 **base rootfs**（tar.gz），交给整合源 [`onuwrt-firmware`](https://github.com/kob/onuwrt-firmware)
 叠加原厂 vendorroot、自研包与镜像装配。
 
-> `upgrade/25.12` 分支正常编译上游 6.12.122 内核与全部包（含 kmod）；
+> `upgrade/25.12` 分支正常编译上游 6.12.122 内核与已选包（kmod 依赖链已在源头断开）；
 > 设备启动的是 mainimg FIT 里的厂商闭源 6.6.23 内核，6.6.23 ABI 对齐 ko 包
 > 与 vendorroot 由整合源 `onuwrt-firmware` 注入，本仓库只负责产出纯净 base rootfs。
+> 导出前 `scripts/clean-kmod.py` 会把 25.12 编出来的 kmod-*（6.12.122 ABI）与 kernel
+> 包从 rootfs 的文件、包管理元数据（apk：`/lib/apk/db/installed`、`/etc/apk/world`）和
+> `/etc/modules.d` 中彻底清掉，并剥离其余包依赖里的 kmod-*/kernel 引用；
+> 依赖链在源头由 `patches/tree/100-drop-kmod-deps.patch` 等断开。
 > seed 中显式关掉了 XG040（Airoha 光猫）用不到的其他 SoC 硬件驱动 kmod。
 
 ## 设计原则
@@ -24,39 +28,27 @@ XG-040G 光猫（Airoha AN7581 / EN7581，arm64）的 **ImmortalWrt 底座构建
 | 路径 | 说明 |
 |---|---|
 | `upstream.lock` | 上游官源定位：`UPSTREAM_URL` / `UPSTREAM_BRANCH` / `UPSTREAM_COMMIT`、`SEED_CONFIG`、`BASE_VERSION` |
-| `configs/xg040g-base.config` | 纯净 ImmortalWrt 基座 seed：armsr/armv8（aarch64_generic）、argon 主题 + 中文、zerotier、procd/netifd/ubus/rpcd/busybox/opkg/firewall4/dnsmasq-full、mtd-utils；25.12 保持 opkg（`# CONFIG_USE_APK is not set`）；不编 initramfs；显式关掉其他 SoC 硬件驱动 kmod；从 seed 单独 `cp .config && make defconfig` |
-| `configs/xg040g-base-vendor.config` | 同上，另加 `CONFIG_PACKAGE_onu-vendor-root=y`（原厂态进 `/vendorroot` 的形态） |
-| `configs/xg040g.config` | 型号相关自研包选择：`luci-app-onu`、`onu-rpcd`、`onu-init`、`onu-mcast`、`onu-vendor-blob-common`、`onu-vendor-blob-xg040g` |
-| `patches/target/*.patch` | 对 `target/linux/armsr` 的自研补丁（3 个） |
-| `patches/packages/base-files/*.patch` | 对 `package/base-files` 的自研补丁（8 个） |
+| `configs/xg040g-base.config` | 唯一 seed（全部包选择都改这里）：armsr/armv8（aarch64_generic）、argon 主题 + 中文、zerotier、procd/netifd/ubus/rpcd/busybox/apk/firewall4/dnsmasq-full、mtd-utils；25.12 使用 apk（`CONFIG_USE_APK=y`，`include/default-packages.mk` 自动带出 `apk-openssl`）；不编 initramfs；显式关掉其他 SoC 硬件驱动 kmod；从 seed 单独 `cp .config && make defconfig` |
+| `patches/tree/*.patch` | 编译期官源树补丁（2 个）：断开 kmod 依赖链、去默认 kmod |
+| `patches/packages/<pkg>/*.patch` | 包内源码补丁（odhcpd 1 个），由构建系统在编译该包时应用 |
 | `patches/README.md` | 补丁基线、清单与生成 / 验证方法 |
-| `scripts/apply-overlay.sh` | 在官源树上应用 patch + seed config，并生成 `artifacts/BASE-MANIFEST.txt`；`--check` 仅做预检 |
-| `scripts/build-base.sh` | 拉取官源（或复用已有树）→ feeds → 套 overlay → 编译内核 + 全部包（`prepare` + `package/compile` + `package/install`）→ 导出 base rootfs |
+| `scripts/prepare-source.sh` | 在官源树上应用 patch + seed config，并生成 `artifacts/BASE-MANIFEST.txt`；`--check` 仅做预检 |
+| `scripts/clean-kmod.py` | 从 rootfs 移除 6.12.122 ABI 的 kmod-*/kernel 包、`/lib/modules`、`/etc/modules.d` 条目，并剥离剩余包依赖里的 kmod-*/kernel 引用（25.12 apk、24.10 opkg 均支持） |
+| `scripts/build-base.sh` | 拉取官源（或复用已有树）→ feeds → prepare-source（应用补丁 + seed config）→ 编译内核 + 已选包（`prepare` + `package/compile` + `package/install`）→ clean-kmod → 导出 base rootfs |
 | `.github/workflows/build-base.yml` | 云端构建、上传 artifact、发布 Release、触发整合源 |
 | `.gitattributes` / `.gitignore` | 换行与忽略规则 |
 
 ## 补丁清单
 
-### target/linux/armsr（3 个）
+### patches/tree（2 个，直接 patch 官源树）
 
 | 补丁 | 作用 |
 |---|---|
-| `100-xg040-gpio-switches.patch` | ten64 GPIO 基址固定为 376/377/378/379/369/373（去掉主线按内核版本分支到 640 的逻辑，适配 6.6.23） |
-| `100-xg040-inittab.patch` | 串口控制台 `tty1` → `tty0`，去掉 `ttySC0` |
-| `100-xg040-platform-sh.patch` | XG-040G sysupgrade 平台脚本：仅接受完整 mainimg，整包写入 `/dev/mtd6`，`mtd verify` 回读校验，不保留配置时 `ubiupdatevol -t` 清 `rootfs_data` |
+| `100-drop-kmod-deps.patch` | 去掉 firewall4 / ppp / nftables / libnetfilter-conntrack / zerotier / automount / shellsync 的 kmod-* 依赖 |
+| `101-drop-default-kmods.patch` | 从 DEFAULT_PACKAGES 去掉 kmod-nft-offload、kmod-nf-nathelper、kmod-fs-vfat |
 
-### package/base-files（8 个）
-
-| 补丁 | 作用 |
-|---|---|
-| `100-passwd.patch` | 增加 `dnsmasq`（uid 453）、`telnetadmin`（uid 0）用户 |
-| `101-group.patch` | 增加 `dnsmasq` 组 |
-| `102-shadow.patch` | root 密码 hash、增加 `ctuser` |
-| `103-rc-common-service-data.patch` | 增加 `service_data()`（原厂 `procd.sh` 依赖） |
-| `104-profile.patch` | 重写 profile（`/fhrom` PATH、`LD_LIBRARY_PATH`、`TZ=CST-8`） |
-| `105-banner.patch` | 品牌化登录 banner |
-| `106-xg040-firstboot.patch` | 恢复出厂直接 `ubiupdatevol -t` 擦除 `rootfs_data`，不走 `jffs2reset` |
-| `107-xg040-mount-root.patch` | 新增 `/sbin/xg040-mount-root` 按卷名挂 UBI，失败回落 tmpfs RAM overlay |
+> 设备级 XG040 补丁（inittab / platform.sh / gpio-switches / firstboot / mount-root 等）
+> 已移至整合仓 `onuwrt-firmware/patches/base-rootfs/`，在底座 rootfs 解包后修整。
 
 ### package/network/services/odhcpd（1 个包内补丁）
 
@@ -65,7 +57,7 @@ XG-040G 光猫（Airoha AN7581 / EN7581，arm64）的 **ImmortalWrt 底座构建
 | `0001-config-keep-inuse-interface-over-reload.patch` | 回移植 `openwrt/odhcpd` `fad2c8b4`，修复 reload 时 link-down 接口被释放导致 RA/DHCPv6/DHCPv4 不恢复 |
 
 > 补丁基线：`patches/target` 对应官方 `target/linux/armsr`；`patches/packages/base-files` 对应官方 `package/base-files`；
-> `patches/packages/<包路径>/*.patch` 由 `apply-overlay.sh` 复制到官源对应包的 `patches/`，构建该包时应用。
+> `patches/packages/<包路径>/*.patch` 由 `prepare-source.sh` 复制到官源对应包的 `patches/`，构建该包时应用。
 > 升级官源 commit 后先跑 `--check`；出现 `FAIL` 时按新基线重新生成补丁。
 
 ## 构建
@@ -84,12 +76,12 @@ git clone --branch openwrt-25.12 https://github.com/immortalwrt/immortalwrt.git 
 git -C ~/immortalwrt checkout <UPSTREAM_COMMIT>
 
 # 2) 预检补丁（只读）
-UPSTREAM=~/immortalwrt bash scripts/apply-overlay.sh --check
+UPSTREAM=~/immortalwrt bash scripts/prepare-source.sh --check
 
 # 3) 应用补丁 + seed config，并生成 artifacts/BASE-MANIFEST.txt
-UPSTREAM=~/immortalwrt bash scripts/apply-overlay.sh
+UPSTREAM=~/immortalwrt bash scripts/prepare-source.sh
 
-# 4) 编译内核 + 全部包并导出 base rootfs
+# 4) 编译内核 + 已选包并导出 base rootfs
 #    WORK 可指定工作目录（默认：仓库内 .work/immortalwrt-base）
 WORK=~/immortalwrt bash scripts/build-base.sh
 ```
@@ -126,7 +118,7 @@ Actions → **Build XG040 ImmortalWrt Base** → Run workflow：
 ## 升级官源 / 发新底座
 
 1. 修改 `upstream.lock` 的 `UPSTREAM_COMMIT`（必要时 `UPSTREAM_BRANCH`）与 `BASE_VERSION`。
-2. `UPSTREAM=<官源树> bash scripts/apply-overlay.sh --check`；若有 `FAIL`，按新基线重新生成对应补丁并更新 `patches/README.md`。
+2. `UPSTREAM=<官源树> bash scripts/prepare-source.sh --check`；若有 `FAIL`，按新基线重新生成对应补丁并更新 `patches/README.md`。
 3. 本地 `bash scripts/build-base.sh` 验证，或直接在 Actions 触发构建发布。
 
 ## 许可与致谢
