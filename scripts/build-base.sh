@@ -47,8 +47,12 @@ sed -i '/^src-git video /d' feeds.conf.default
 # 3) 套用我们的 config + patch（内含 make defconfig 叠加 seed + 生成 manifest）
 UPSTREAM="$WORK" bash "$REPO/scripts/prepare-source.sh"
 
-# 4) make world
-make -j"$(nproc)" world
+# 4) make world (V=s to local log; print tail on failure to identify package)
+make -j"$(nproc)" V=s world > "$WORK/build-world.log" 2>&1 || {
+    tail -n 250 "$WORK/build-world.log"
+    cp -f "$WORK/build-world.log" "$OUT/build-world-failed.log"
+    exit 1
+}
 
 # 5) 清包：移除上游 6.6 内核编出的 kmod-* / kernel 包及 /lib/modules、/etc/modules.d 条目，
 #    剥离剩余包 Depends 里的 kmod-*/kernel 引用（设备由 firmware 注入 6.6.23 闭源 ko）。

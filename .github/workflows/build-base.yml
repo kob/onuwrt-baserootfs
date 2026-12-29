@@ -52,6 +52,7 @@ jobs:
           WORK: ${{ github.workspace }}/mainline
 
       - name: Upload artifact
+        if: always() && hashFiles('artifacts/*') != ''
         uses: actions/upload-artifact@v4
         with:
           name: onuwrt-baserootfs
@@ -74,13 +75,18 @@ jobs:
         if: github.event.inputs.publish_release == 'true'
         continue-on-error: true
         env:
-          CROSS_REPO_TOKEN: ${{ secrets.BASE_REPO_TOKEN }}
+          FIRMWARE_REPO: ${{ vars.FIRMWARE_REPO || format('{0}/onuwrt-firmware', github.repository_owner) }}
+          CROSS_REPO_TOKEN: ${{ secrets.FIRMWARE_REPO_TOKEN || secrets.BASE_REPO_TOKEN }}
         run: |
+          if [ -z "$CROSS_REPO_TOKEN" ]; then
+            echo "::notice::No FIRMWARE_REPO_TOKEN/BASE_REPO_TOKEN configured; skip dispatching $FIRMWARE_REPO"
+            exit 0
+          fi
           curl -fsSL -X POST \
             -H "Authorization: Bearer $CROSS_REPO_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             -H "Content-Type: application/json" \
-            https://api.github.com/repos/kob/onuwrt-firmware/actions/workflows/build-firmware.yml/dispatches \
+            "https://api.github.com/repos/${FIRMWARE_REPO}/actions/workflows/build-firmware.yml/dispatches" \
             -d '{"ref":"24.10","inputs":{"pon_variant":"both","base_version":"${{ env.BASE_VERSION }}","publish_release":"false"}}'
 
       - name: Save build cache (even if build failed)
