@@ -100,10 +100,11 @@ Actions → **Build XG040 ImmortalWrt Base** → Run workflow：
 
 | input | 说明 |
 |---|---|
-| `publish_release` | `true`：构建 → 上传 artifact → 以 `BASE_VERSION` 为 tag 发布 Release（`base-rootfs-*.tar.gz` + `BASE-MANIFEST.txt`）→ 用 `BASE_REPO_TOKEN` 触发 `onuwrt-firmware` 的 `build-firmware.yml`（`pon_variant=both`，`base_version=<BASE_VERSION>`）；`false`：只构建并上传 artifact |
+| `publish_release` | `true`：构建 → 上传 artifact → 以 `BASE_VERSION` 为 tag 发布 Release（`base-rootfs-*.tar.gz` + `BASE-MANIFEST.txt`）→ 触发 `<当前 owner>/onuwrt-firmware` 的 `build-firmware.yml`（`pon_variant=both`，`base_version=<BASE_VERSION>`）；`false`：只构建并上传 artifact |
 
-- 私有仓库需配置 secret `BASE_REPO_TOKEN`（具备 repo + workflow 权限的 PAT）：用于跨仓库下载 Release asset 与触发下游 workflow。
-- 公开仓库下载可匿名，但跨仓触发下游仍需 token。
+- **Fork 使用方式：需要把 `onuwrt-baserootfs`、`onuwrt-kbuild`、`onuwrt-firmware` 三个仓一起 Fork 到自己账号**，并把固件仓 `base.lock` / `kbuild.lock` 的地址改为自己的两个 Fork。全部依赖为自己账号下的公开 Fork 时，固件仓下载 Release 使用自带 `GITHUB_TOKEN`，无需任何额外 Secret。
+- 跨仓触发下游 workflow 需要 secret `FIRMWARE_REPO_TOKEN`（兼容旧名 `BASE_REPO_TOKEN`），值为对目标固件仓有 `Actions: write` 权限的 PAT；目标仓库默认是 `<当前 owner>/onuwrt-firmware`，可用 repo variable `FIRMWARE_REPO` 覆盖。未配置该令牌时触发步骤自动跳过，不影响底座 Release。
+- Fork 不会继承上游的 Secret。
 
 ## 交接给整合源
 
