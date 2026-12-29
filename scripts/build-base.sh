@@ -49,6 +49,15 @@ UPSTREAM="$WORK" bash "$REPO/scripts/prepare-source.sh"
 
 # 4) make world (V=s to local log; print tail on failure to identify package)
 make -j"$(nproc)" V=s world > "$WORK/build-world.log" 2>&1 || {
+    echo "=== make world 失败关键错误 ==="
+    grep -n -E 'make\[[0-9]+\]: \*\*\*|Error [0-9]+|error:|No rule to make target|undefined reference|cannot find|No such file or directory|Permission denied' "$WORK/build-world.log" | tail -n 60
+    echo "=== 首个致命错误的上下文 ==="
+    LINE=$(grep -n -m1 -E 'make\[[0-9]+\]: \*\*\*' "$WORK/build-world.log" | cut -d: -f1)
+    if [ -n "$LINE" ]; then
+        START=$((LINE - 60)); [ "$START" -lt 1 ] && START=1
+        sed -n "${START},$((LINE + 10))p" "$WORK/build-world.log"
+    fi
+    echo "=== 日志尾部 250 行 ==="
     tail -n 250 "$WORK/build-world.log"
     cp -f "$WORK/build-world.log" "$OUT/build-world-failed.log"
     exit 1
