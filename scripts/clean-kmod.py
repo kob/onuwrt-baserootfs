@@ -20,7 +20,7 @@ import sys
 import tarfile
 
 OPKG_DEP_RE = re.compile(r'^(Depends|Pre-Depends): (.*)$')
-APK_DEP_RE = re.compile(r'^D: (.*)$')
+APK_DEP_RE = re.compile(r'^D:\s?(.*)$')
 
 
 def is_drop_name(name):
@@ -130,7 +130,7 @@ def clean_apk(root):
     removed = []
     kept = []
     for rec in records:
-        m = re.search(r'(?m)^P: (\S+)$', rec)
+        m = re.search(r'(?m)^P:\s?(\S+)$', rec)
         name = m.group(1) if m else ''
         if is_drop_name(name):
             removed.append((name, rec))
@@ -142,8 +142,8 @@ def clean_apk(root):
     dirs = set()
     for name, rec in removed:
         for line in rec.split('\n'):
-            if line.startswith('R: '):
-                rel = line[3:].strip()
+            if line.startswith('R:'):
+                rel = line[2:].strip()
                 if not rel:
                     continue
                 full = os.path.join(root, rel.lstrip('/'))
@@ -153,8 +153,8 @@ def clean_apk(root):
                         nfiles += 1
                     except OSError:
                         pass
-            elif line.startswith('F: '):
-                rel = line[3:].strip()
+            elif line.startswith('F:'):
+                rel = line[2:].strip()
                 if rel and rel != '/':
                     dirs.add(os.path.join(root, rel.lstrip('/')))
     for d in sorted(dirs, key=lambda p: p.count(os.sep), reverse=True):

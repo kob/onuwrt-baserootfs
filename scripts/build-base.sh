@@ -51,6 +51,11 @@ echo "=== 更新并安装 feeds ==="
 # 3) 应用补丁 + 套用 seed config（内含 make defconfig + 生成 manifest）
 UPSTREAM="$WORK" bash "$REPO/scripts/prepare-source.sh"
 required_apps=(ddns-scripts ddns-go luci-app-ddns luci-app-ddns-go smartdns luci-app-smartdns luci-app-openclash luci-app-passwall luci-app-homeproxy netbird)
+if grep -q '^P:kmod-' "$R/lib/apk/db/installed"; then
+    echo "ERROR: base apk db still contains upstream kmod packages"
+    grep '^P:kmod-' "$R/lib/apk/db/installed" | head
+    exit 1
+fi
 for pkg in "${required_apps[@]}"; do
     grep -Fxq "CONFIG_PACKAGE_$pkg=y" "$WORK/.config" || { echo "Missing config: $pkg"; exit 1; }
 done
