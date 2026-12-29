@@ -81,7 +81,7 @@ jobs:
             -H "Accept: application/vnd.github+json" \
             -H "Content-Type: application/json" \
             https://api.github.com/repos/kob/onuwrt-firmware/actions/workflows/build-firmware.yml/dispatches \
-            -d '{"ref":"25.12","inputs":{"pon_variant":"both","base_version":"${{ env.BASE_VERSION }}","publish_release":"false"}}'
+            -d '{"ref":"25.12","inputs":{"pon_variant":"both","base_version":"${{ env.BASE_VERSION }}","publish_release":"true"}}'
 
       - name: Save build cache (even if build failed)
         if: always() && steps.build-cache.outputs.cache-hit != 'true'

@@ -50,6 +50,10 @@ echo "=== 更新并安装 feeds ==="
 
 # 3) 应用补丁 + 套用 seed config（内含 make defconfig + 生成 manifest）
 UPSTREAM="$WORK" bash "$REPO/scripts/prepare-source.sh"
+required_apps=(ddns-scripts ddns-go luci-app-ddns luci-app-ddns-go smartdns luci-app-smartdns luci-app-openclash luci-app-passwall luci-app-homeproxy netbird)
+for pkg in "${required_apps[@]}"; do
+    grep -Fxq "CONFIG_PACKAGE_$pkg=y" "$WORK/.config" || { echo "Missing config: $pkg"; exit 1; }
+done
 
 # 4) 正常编译：内核 + 已选包
 #    设备启动的是 mainimg FIT 里的厂商闭源 6.6.23 内核，25.12 的 6.12.122 内核
@@ -68,6 +72,10 @@ R="$WORK/build_dir/target-aarch64_generic_musl/root-armsr"
 [ -d "$R" ] || { echo "ERROR: rootfs 未生成: $R"; exit 1; }
 echo "=== 清理 6.12 kmod/kernel 包 ==="
 python3 "$REPO/scripts/clean-kmod.py" "$R"
+for pkg in "${required_apps[@]}"; do
+    grep -Fxq "P:$pkg" "$R/lib/apk/db/installed" || { echo "Missing installed package: $pkg"; exit 1; }
+done
+printf "Verified installed: %s\n" "${required_apps[@]}" >> "$OUT/BASE-MANIFEST.txt"
 
 # 6) 导出底座 rootfs（打包成 tar.gz，交接给整合源）
 
