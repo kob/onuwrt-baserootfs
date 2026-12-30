@@ -1,8 +1,12 @@
-name: Build XG040 ImmortalWrt Base
+name: 1. Full build (official ImmortalWrt)
 
 on:
   workflow_dispatch:
     inputs:
+      base_version:
+        description: '覆盖本次底座版本号（留空 = 使用 upstream.lock 的 BASE_VERSION）'
+        required: false
+        type: string
       publish_release:
         description: 'Publish base rootfs as a Release'
         required: false
@@ -20,6 +24,10 @@ jobs:
     steps:
       - name: Checkout base overlay repo
         uses: actions/checkout@v4
+
+      - name: Override BASE_VERSION
+        if: inputs.base_version != ''
+        run: sed -i "s/^BASE_VERSION=.*/BASE_VERSION=${{ inputs.base_version }}/" upstream.lock
 
       - name: Install build dependencies
         run: |
@@ -39,10 +47,10 @@ jobs:
             mainline/build_dir/host
             mainline/staging_dir/toolchain-*
             mainline/build_dir/toolchain-*
-          key: xg040-base-24.10-${{ runner.os }}-${{ hashFiles('upstream.lock') }}-${{ hashFiles('configs/xg040g-base.config') }}
+          key: xg040-base-25.12-${{ runner.os }}-${{ hashFiles('upstream.lock') }}-${{ hashFiles('configs/xg040g-base.config') }}
           restore-keys: |
-            xg040-base-24.10-${{ runner.os }}-${{ hashFiles('upstream.lock') }}-
-            xg040-base-24.10-${{ runner.os }}-
+            xg040-base-25.12-${{ runner.os }}-${{ hashFiles('upstream.lock') }}-
+            xg040-base-25.12-${{ runner.os }}-
 
       - name: Build base rootfs from official ImmortalWrt
         run: |
@@ -50,45 +58,14 @@ jobs:
           bash scripts/build-base.sh
         env:
           WORK: ${{ github.workspace }}/mainline
+          GH_TOKEN: ${{ github.token }}
+          BASE_REPO: ${{ github.repository }}
 
-      - name: Upload artifact
-        if: always()
-        uses: actions/upload-artifact@v4
+      - name: Publish base
+        uses: ./.github/actions/publish-base
         with:
-          if-no-files-found: ignore
-          name: onuwrt-baserootfs
-          path: artifacts/*
-          retention-days: 90
-
-      - name: Read BASE_VERSION
-        run: echo "BASE_VERSION=$(grep '^BASE_VERSION=' upstream.lock | cut -d= -f2)" >> "$GITHUB_ENV"
-
-      - name: Publish release
-        if: github.event.inputs.publish_release == 'true'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ env.BASE_VERSION }}
-          name: XG040 Base ${{ env.BASE_VERSION }}
-          files: artifacts/*
-          generate_release_notes: true
-
-      - name: Trigger firmware rebuild on new base release
-        if: github.event.inputs.publish_release == 'true'
-        continue-on-error: true
-        env:
-          FIRMWARE_REPO: ${{ vars.FIRMWARE_REPO || format('{0}/onuwrt-firmware', github.repository_owner) }}
-          CROSS_REPO_TOKEN: ${{ secrets.FIRMWARE_REPO_TOKEN || secrets.BASE_REPO_TOKEN }}
-        run: |
-          if [ -z "$CROSS_REPO_TOKEN" ]; then
-            echo "::notice::No FIRMWARE_REPO_TOKEN/BASE_REPO_TOKEN configured; skip dispatching $FIRMWARE_REPO"
-            exit 0
-          fi
-          curl -fsSL -X POST \
-            -H "Authorization: Bearer $CROSS_REPO_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            -H "Content-Type: application/json" \
-            "https://api.github.com/repos/${FIRMWARE_REPO}/actions/workflows/build-firmware.yml/dispatches" \
-            -d '{"ref":"24.10","inputs":{"pon_variant":"both","base_version":"${{ env.BASE_VERSION }}","publish_release":"false"}}'
+          publish_release: ${{ inputs.publish_release }}
+          cross_repo_token: ${{ secrets.BASE_REPO_TOKEN }}
 
       - name: Save build cache (even if build failed)
         if: always() && steps.build-cache.outputs.cache-hit != 'true'

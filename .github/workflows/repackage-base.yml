@@ -1,0 +1,47 @@
+name: 2. Repackage base (clean-kmod only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      from_tag:
+        description: '复用的底座 tag（留空 = 同仓最新 base-* Release）'
+        required: false
+        type: string
+      base_version:
+        description: '新底座版本号（留空 = 使用 upstream.lock 的 BASE_VERSION）'
+        required: false
+        type: string
+      publish_release:
+        description: 'Publish base rootfs as a Release'
+        required: false
+        default: 'true'
+        type: choice
+        options: ['true', 'false']
+
+permissions:
+  contents: write
+
+jobs:
+  repackage:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout base overlay repo
+        uses: actions/checkout@v4
+
+      - name: Override BASE_VERSION
+        if: inputs.base_version != ''
+        run: sed -i "s/^BASE_VERSION=.*/BASE_VERSION=${{ inputs.base_version }}/" upstream.lock
+
+      - name: Repackage rootfs from existing Release
+        run: bash scripts/repackage-base.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REPO: ${{ github.repository }}
+          FROM_TAG: ${{ inputs.from_tag || 'latest' }}
+
+      - name: Publish base
+        uses: ./.github/actions/publish-base
+        with:
+          publish_release: ${{ inputs.publish_release }}
+          cross_repo_token: ${{ secrets.BASE_REPO_TOKEN }}
