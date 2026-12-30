@@ -8,6 +8,54 @@ WORK=${WORK:-$REPO/.work/immortalwrt-base}
 OUT="$REPO/artifacts"
 mkdir -p "$OUT"
 
+required_apps=(ddns-scripts ddns-go luci-app-ddns luci-app-ddns-go smartdns luci-app-smartdns luci-app-openclash luci-app-passwall luci-app-homeproxy netbird)
+
+verify_rootfs() {
+    local R="$1"
+    if grep -q '^P:kmod-' "$R/lib/apk/db/installed"; then
+        echo "ERROR: base apk db still contains upstream kmod packages"
+        grep '^P:kmod-' "$R/lib/apk/db/installed" | head
+        return 1
+    fi
+    local pkg
+    for pkg in "${required_apps[@]}"; do
+        grep -Fxq "P:$pkg" "$R/lib/apk/db/installed" || { echo "Missing installed package: $pkg"; return 1; }
+    done
+    printf "Verified installed: %s\n" "${required_apps[@]}" >> "$OUT/BASE-MANIFEST.txt"
+}
+
+# 快路径：仅重做清理/核验/打包（clean-kmod 修复、门禁或版本 bump），复用上一次发布的
+# base rootfs，跳过 clone/feeds/make world：约 10 分钟 -> 1 分钟以内。
+if [ -n "${REPACKAGE_FROM:-}" ]; then
+    GH_REPO=${BASE_REPO:-kob/onuwrt-baserootfs}
+    GH_REPO=${GH_REPO#https://github.com/}
+    FROM="$REPACKAGE_FROM"
+    if [ "$FROM" = "latest" ]; then
+        FROM=$(gh api "repos/$GH_REPO/releases?per_page=100" \
+            --jq '[.[] | select(.tag_name | startswith("base-"))] | sort_by(.created_at) | last.tag_name')
+    fi
+    [ -n "$FROM" ] || { echo "ERROR: 无法确定 REPACKAGE_FROM 底座版本"; exit 1; }
+    echo "=== 快路径：复用 $GH_REPO @ $FROM，仅重做清理与打包 ==="
+    DL="$REPO/out/downloads"
+    mkdir -p "$DL"
+    ASSET="base-rootfs-$FROM.tar.gz"
+    ASSET_ID=$(gh api "repos/$GH_REPO/releases/tags/$FROM" \
+        | jq -r --arg n "$ASSET" '.assets[] | select(.name==$n) | .id')
+    [ -n "$ASSET_ID" ] || { echo "ERROR: 找不到 $ASSET"; exit 1; }
+    gh api "repos/$GH_REPO/releases/assets/$ASSET_ID" -H 'Accept: application/octet-stream' > "$DL/$ASSET"
+    R="$WORK/repackage-rootfs"
+    rm -rf "$R" && mkdir -p "$R"
+    tar --same-permissions -xzf "$DL/$ASSET" -C "$R"
+    python3 "$REPO/scripts/clean-kmod.py" "$R"
+    verify_rootfs "$R"
+    tar -czf "$OUT/base-rootfs-$BASE_VERSION.tar.gz" -C "$R" .
+    echo "BASE_ROOTFS_SHA256=$(sha256sum "$OUT/base-rootfs-$BASE_VERSION.tar.gz" | cut -d' ' -f1)" >> "$OUT/BASE-MANIFEST.txt"
+    echo "=== 快路径底座产物就绪 ==="
+    ls -lh "$OUT"
+    cat "$OUT/BASE-MANIFEST.txt"
+    exit 0
+fi
+
 # 1) 官源（不存在则 clone 并锁定到指定 commit）
 #    缓存恢复会先创建 $WORK（内含 staging_dir/build_dir/.ccache），但没有 .git；
 #    此时先 clone 到临时目录再叠加覆盖，保留已缓存的编译产物。
@@ -50,12 +98,6 @@ echo "=== 更新并安装 feeds ==="
 
 # 3) 应用补丁 + 套用 seed config（内含 make defconfig + 生成 manifest）
 UPSTREAM="$WORK" bash "$REPO/scripts/prepare-source.sh"
-required_apps=(ddns-scripts ddns-go luci-app-ddns luci-app-ddns-go smartdns luci-app-smartdns luci-app-openclash luci-app-passwall luci-app-homeproxy netbird)
-if grep -q '^P:kmod-' "$R/lib/apk/db/installed"; then
-    echo "ERROR: base apk db still contains upstream kmod packages"
-    grep '^P:kmod-' "$R/lib/apk/db/installed" | head
-    exit 1
-fi
 for pkg in "${required_apps[@]}"; do
     grep -Fxq "CONFIG_PACKAGE_$pkg=y" "$WORK/.config" || { echo "Missing config: $pkg"; exit 1; }
 done
@@ -77,10 +119,7 @@ R="$WORK/build_dir/target-aarch64_generic_musl/root-armsr"
 [ -d "$R" ] || { echo "ERROR: rootfs 未生成: $R"; exit 1; }
 echo "=== 清理 6.12 kmod/kernel 包 ==="
 python3 "$REPO/scripts/clean-kmod.py" "$R"
-for pkg in "${required_apps[@]}"; do
-    grep -Fxq "P:$pkg" "$R/lib/apk/db/installed" || { echo "Missing installed package: $pkg"; exit 1; }
-done
-printf "Verified installed: %s\n" "${required_apps[@]}" >> "$OUT/BASE-MANIFEST.txt"
+verify_rootfs "$R"
 
 # 6) 导出底座 rootfs（打包成 tar.gz，交接给整合源）
 
