@@ -10,7 +10,7 @@ mkdir -p "$OUT"
 BASE_REPO=${BASE_REPO:-kob/onuwrt-baserootfs}
 BASE_REPO=${BASE_REPO#https://github.com/}
 
-required_apps=(ddns-scripts ddns-scripts-aliyun openssl-util luci-app-ddns luci-i18n-ddns-zh-cn dns2socks ipt2socks microsocks ruby libruby3.4 nping libpcap1 idn2 libidn2)
+required_apps=(ddns-scripts ddns-scripts-aliyun openssl-util luci-app-ddns luci-i18n-ddns-zh-cn dns2socks ipt2socks microsocks ruby libruby3.4 nping libpcap1 idn2 libidn2 luci-app-filemanager luci-i18n-filemanager-zh-cn usbutils dosfstools wpad-basic-openssl hostapd-common iwinfo libiwinfo-lua)
 
 verify_rootfs() {
     local R="$1" pkg
