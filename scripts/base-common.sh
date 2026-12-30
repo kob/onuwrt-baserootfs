@@ -1,5 +1,5 @@
 #!/bin/bash
-# base-common.sh — 三个底座工作流共用的核验与发布前处理
+# base-common.sh — 底座工作流共用的核验与发布前处理
 set -e
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 source "$REPO/upstream.lock"
@@ -10,7 +10,7 @@ mkdir -p "$OUT"
 BASE_REPO=${BASE_REPO:-kob/onuwrt-baserootfs}
 BASE_REPO=${BASE_REPO#https://github.com/}
 
-required_apps=(ddns-scripts ddns-go luci-app-ddns luci-app-ddns-go smartdns luci-app-smartdns luci-app-openclash luci-app-ssr-plus luci-app-homeproxy netbird)
+required_apps=(ddns-scripts ddns-go luci-app-ddns luci-app-ddns-go smartdns luci-app-smartdns luci-app-openclash luci-app-passwall luci-app-homeproxy netbird)
 
 verify_rootfs() {
     local R="$1" pkg
