@@ -10,7 +10,7 @@ mkdir -p "$OUT"
 BASE_REPO=${BASE_REPO:-kob/onuwrt-baserootfs}
 BASE_REPO=${BASE_REPO#https://github.com/}
 
-required_apps=(ddns-scripts ddns-go luci-app-ddns luci-app-ddns-go smartdns luci-app-smartdns luci-app-openclash luci-app-passwall luci-app-homeproxy netbird)
+required_apps=(ddns-scripts ddns-go luci-app-ddns luci-app-ddns-go smartdns luci-app-smartdns luci-app-openclash luci-app-passwall luci-app-homeproxy)
 
 verify_rootfs() {
     local R="$1" pkg
