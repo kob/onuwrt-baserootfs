@@ -176,7 +176,7 @@ def clean_apk(root):
                 if kept_tokens != tokens:
                     ch = True
                 if kept_tokens:
-                    out.append('D: ' + ' '.join(kept_tokens))
+                    out.append('D:' + ' '.join(kept_tokens))
             else:
                 out.append(line)
         if ch:
