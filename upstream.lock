@@ -7,4 +7,4 @@ UPSTREAM_BRANCH=openwrt-25.12
 UPSTREAM_COMMIT=8ad73ba681cad9344e94cd4ca2093d681fe28471
 SEED_CONFIG=configs/xg040g-base.config
 # 底座产物版本号（每次可 Release 递增，整合源按此版本拉取）
-BASE_VERSION=base-20261230-2512-ssrplus
+BASE_VERSION=base-20261230-2512
