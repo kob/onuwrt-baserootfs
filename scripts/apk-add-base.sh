@@ -22,6 +22,6 @@ esac
 [ -n "$(ls -A "$APK_DIR"/*.apk 2>/dev/null)" ] || { echo "ERROR: 没有找到任何 .apk 包"; exit 1; }
 R="$WORK/apk-add-rootfs"
 fetch_base_rootfs "${FROM_TAG:-latest}" "$R"
-required_apps=(ddns-scripts ddns-scripts-aliyun openssl-util luci-app-ddns luci-i18n-ddns-zh-cn dns2socks ipt2socks microsocks ruby libruby3.4 luci-app-ssr-plus)
+required_apps=(ddns-scripts ddns-scripts-aliyun openssl-util luci-app-ddns luci-i18n-ddns-zh-cn dns2socks ipt2socks microsocks ruby libruby3.4 nping libpcap1 idn2 libidn2)
 bash "$REPO/scripts/apply-apks.sh" "$R" "$APK_DIR"
 finish_rootfs "$R" "$BASE_VERSION"
