@@ -1,0 +1,48 @@
+name: Publish XG040 base
+description: Upload artifact, publish base Release, and trigger firmware rebuild
+inputs:
+  publish_release:
+    required: true
+  cross_repo_token:
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Upload artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: onuwrt-baserootfs
+        path: artifacts/*
+        retention-days: 90
+
+    - name: Read BASE_VERSION
+      shell: bash
+      run: echo "BASE_VERSION=$(grep '^BASE_VERSION=' upstream.lock | cut -d= -f2)" >> "$GITHUB_ENV"
+
+    - name: Publish release
+      if: inputs.publish_release == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        if gh release view "$BASE_VERSION" >/dev/null 2>&1; then
+          echo "ERROR: Release $BASE_VERSION 已存在，请先递增 upstream.lock 中的 BASE_VERSION 或指定 base_version 输入"
+          exit 1
+        fi
+        gh release create "$BASE_VERSION" artifacts/* \
+          --title "XG040 Base $BASE_VERSION" --generate-notes
+
+    - name: Trigger firmware rebuild on new base release
+      if: inputs.publish_release == 'true'
+      continue-on-error: true
+      shell: bash
+      env:
+        CROSS_REPO_TOKEN: ${{ inputs.cross_repo_token }}
+      run: |
+        curl -fsSL -X POST \
+          -H "Authorization: Bearer $CROSS_REPO_TOKEN" \
+          -H "Accept: application/vnd.github+json" \
+          -H "Content-Type: application/json" \
+          https://api.github.com/repos/kob/onuwrt-firmware/actions/workflows/build-firmware.yml/dispatches \
+          -d '{"ref":"25.12","inputs":{"pon_variant":"both","base_version":"'"$BASE_VERSION"'","publish_release":"true"}}'

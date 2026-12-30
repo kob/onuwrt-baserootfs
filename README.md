@@ -100,13 +100,31 @@ WORK=~/immortalwrt bash scripts/build-base.sh
 
 ### 云端构建（GitHub Actions）
 
-Actions → **Build XG040 ImmortalWrt Base** → Run workflow：
+Actions 页面现在有 **3 个独立工作流**，按需求选择其一运行（建议先切到 `upgrade/25.12` 分支）：
+
+| 工作流 | 适用场景 | 关键输入 |
+|---|---|---|
+| **1. Full build (official ImmortalWrt)** | 改官源 commit / seed config / 补丁后全量重编 | `base_version`、`publish_release` |
+| **2. Repackage base (clean-kmod only)** | 只重做 clean-kmod 清理、门禁校验、打包（约 35 秒，跳过 clone/feeds/make world） | `from_tag`（默认最新 `base-*` Release）、`base_version`、`publish_release` |
+| **3. Add APK packages to base** | 在已有 base rootfs 上追加 `.apk` 包并产出新底座（约 35 秒） | `apk_source`、`apk_release_tag`、`from_tag`、`base_version`、`publish_release` |
+
+#### 追加 APK 包的两种方式（工作流 3）
+
+- **方式 A：`apk_source=repo_dir`**：将 `*.apk` 提交到本仓库 `extra-apks/` 目录后运行，自动合入该目录下全部 `.apk`。
+- **方式 B：`apk_source=release` + `apk_release_tag=<tag>`**：把 `.apk` 作为某个 Release 的 assets 上传，运行时从该 Release 下载 aarch64 `.apk`；大二进制无需进 git。
+
+安装使用 Alpine 官方静态 `apk` 3.x 在隔离空 root 中解包，再合并文件、`/lib/apk/db/installed` 条目与 `/etc/apk/world` 到目标 rootfs；完成后同样执行 clean-kmod 门禁与 manifest 校验。
+
+所有工作流共用 `.github/actions/publish-base`：上传 artifact、以 `BASE_VERSION` 发布 Release（已存在同名 tag 会直接报错拒绝覆盖），并用 `BASE_REPO_TOKEN` 触发 `onuwrt-firmware` 的 `build-firmware.yml`（`pon_variant=both`，`base_version=<BASE_VERSION>`）。
 
 | input | 说明 |
 |---|---|
-| `publish_release` | `true`：构建 → 上传 artifact → 以 `BASE_VERSION` 为 tag 发布 Release（`base-rootfs-*.tar.gz` + `BASE-MANIFEST.txt`）→ 用 `BASE_REPO_TOKEN` 触发 `onuwrt-firmware` 的 `build-firmware.yml`（`pon_variant=both`，`base_version=<BASE_VERSION>`）；`false`：只构建并上传 artifact |
+| `base_version` | 覆盖本次底座版本号（留空用 `upstream.lock` 的 `BASE_VERSION`）；发布新底座前需递增 |
+| `publish_release` | `true`：上传 artifact → 发布 Release → 触发整合源；`false`：只构建并上传 artifact |
+| `from_tag` | 作为基础的上一次 `base-*` Release tag（留空 = 同仓最新） |
+| `apk_source` / `apk_release_tag` | 见「追加 APK 包的两种方式」 |
 
-- 私有仓库需配置 secret `BASE_REPO_TOKEN`（具备 repo + workflow 权限的 PAT）：用于跨仓库下载 Release asset 与触发下游 workflow。
+- 私有依赖仓库需在 Settings → Secrets and variables → Actions 添加 `BASE_REPO_TOKEN`（具备跨仓下载与 `Actions: write` 权限的 PAT）；Fork 不继承上游 Secret。
 - 公开仓库下载可匿名，但跨仓触发下游仍需 token。
 
 ## 交接给整合源
