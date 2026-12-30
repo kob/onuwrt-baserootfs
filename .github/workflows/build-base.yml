@@ -1,18 +1,11 @@
-name: Build XG040 ImmortalWrt Base
+name: 1. Full build (official ImmortalWrt)
 
 on:
   workflow_dispatch:
     inputs:
-      mode:
-        description: 'full = 从官源完整编译；repackage = 复用上次发布包仅重做清理/核验/打包'
-        required: true
-        default: 'full'
-        type: choice
-        options: ['full', 'repackage']
-      repackage_from:
-        description: 'repackage 模式复用的底座 tag（留空 = 同仓最新 base-* Release）'
+      base_version:
+        description: '覆盖本次底座版本号（留空 = 使用 upstream.lock 的 BASE_VERSION）'
         required: false
-        default: ''
         type: string
       publish_release:
         description: 'Publish base rootfs as a Release'
@@ -32,8 +25,11 @@ jobs:
       - name: Checkout base overlay repo
         uses: actions/checkout@v4
 
+      - name: Override BASE_VERSION
+        if: inputs.base_version != ''
+        run: sed -i "s/^BASE_VERSION=.*/BASE_VERSION=${{ inputs.base_version }}/" upstream.lock
+
       - name: Install build dependencies
-        if: inputs.mode != 'repackage'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential clang flex bison g++ gawk \
@@ -41,7 +37,6 @@ jobs:
             rsync unzip zlib1g-dev file wget curl xz-utils ccache
 
       - name: Restore build cache (host tools, toolchain, ccache)
-        if: inputs.mode != 'repackage'
         id: build-cache
         uses: actions/cache/restore@v4
         with:
@@ -65,39 +60,12 @@ jobs:
           WORK: ${{ github.workspace }}/mainline
           GH_TOKEN: ${{ github.token }}
           BASE_REPO: ${{ github.repository }}
-          REPACKAGE_FROM: ${{ inputs.mode == 'repackage' && (inputs.repackage_from || 'latest') || '' }}
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
+      - name: Publish base
+        uses: ./.github/actions/publish-base
         with:
-          name: onuwrt-baserootfs
-          path: artifacts/*
-          retention-days: 90
-
-      - name: Read BASE_VERSION
-        run: echo "BASE_VERSION=$(grep '^BASE_VERSION=' upstream.lock | cut -d= -f2)" >> "$GITHUB_ENV"
-
-      - name: Publish release
-        if: github.event.inputs.publish_release == 'true'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ env.BASE_VERSION }}
-          name: XG040 Base ${{ env.BASE_VERSION }}
-          files: artifacts/*
-          generate_release_notes: true
-
-      - name: Trigger firmware rebuild on new base release
-        if: github.event.inputs.publish_release == 'true'
-        continue-on-error: true
-        env:
-          CROSS_REPO_TOKEN: ${{ secrets.BASE_REPO_TOKEN }}
-        run: |
-          curl -fsSL -X POST \
-            -H "Authorization: Bearer $CROSS_REPO_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            -H "Content-Type: application/json" \
-            https://api.github.com/repos/kob/onuwrt-firmware/actions/workflows/build-firmware.yml/dispatches \
-            -d '{"ref":"25.12","inputs":{"pon_variant":"both","base_version":"${{ env.BASE_VERSION }}","publish_release":"true"}}'
+          publish_release: ${{ inputs.publish_release }}
+          cross_repo_token: ${{ secrets.BASE_REPO_TOKEN }}
 
       - name: Save build cache (even if build failed)
         if: always() && steps.build-cache.outputs.cache-hit != 'true'
