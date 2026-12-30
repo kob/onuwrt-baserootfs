@@ -1,7 +1,7 @@
 #!/bin/bash
 # apply-apks.sh <rootfs_dir> <apk_dir>
-# 用静态 apk3 在隔离空 root 中解包每个 aarch64 .apk，再合并文件与 apk 元数据到目标 rootfs。
-# 不依赖目标 rootfs 的在线仓库或依赖求解，因此适合在 CI 中离线增量叠加自编译包。
+# 离线把 aarch64 .apk 合入 rootfs：用静态 apk3 的 extract 解包，
+# 不经过依赖求解器，因此不依赖在线仓库、也不受目标 rootfs 版本影响。
 set -e
 R="$1" APK_DIR="$2"
 TOOL=/tmp/apk-static-tool
@@ -17,62 +17,67 @@ APKS=("$APK_DIR"/*.apk)
 [ ${#APKS[@]} -gt 0 ] || { echo "ERROR: $APK_DIR 中没有 .apk 包"; exit 1; }
 
 python3 - "$R" "${APKS[@]}" <<'PY'
-import os, shutil, subprocess, sys, tempfile, re
+import os, re, shutil, subprocess, sys, tempfile
 root = sys.argv[1]
 apks = sys.argv[2:]
 apk = "/tmp/apk-static-tool/sbin/apk.static"
+
+def install_stanza(pkgname, version, arch, files):
+    size = sum(os.path.getsize(os.path.join(root, f)) for f in files if os.path.isfile(os.path.join(root, f)))
+    dirs = sorted({os.path.dirname(f) for f in files if os.path.dirname(f)})
+    lines = [f'P:{pkgname}', f'V:{version}', f'A:{arch}', f'I:{size}']
+    for d in dirs:
+        lines.append(f'F:{d}')
+        for f in sorted(files):
+            if os.path.dirname(f) == d:
+                lines.append('R:' + os.path.basename(f))
+    return '\n'.join(lines)
+
 for path in apks:
     name = os.path.basename(path)
     print('=== 合入', name)
     with tempfile.TemporaryDirectory(prefix='apk-merge-') as tmp:
-        t = os.path.join(tmp, 'root')
-        os.makedirs(os.path.join(t, 'lib/apk/db'))
-        os.makedirs(os.path.join(t, 'etc/apk'))
-        open(os.path.join(t, 'lib/apk/db/installed'), 'w').close()
-        open(os.path.join(t, 'etc/apk/world'), 'w').close()
-        ok = False
-        for arch in ('aarch64_generic', 'aarch64'):
-            p = subprocess.run([apk, 'add', '--root', t, '--arch', arch,
-                                '--allow-untrusted', '--no-scripts', '--no-cache',
-                                '--no-network', path], capture_output=True, text=True)
-            if p.returncode == 0:
-                ok = True
-                break
-        if not ok:
-            raise SystemExit('解包失败: %s\n%s%s' % (name, p.stdout, p.stderr))
-        stanza = open(os.path.join(t, 'lib/apk/db/installed'), encoding='utf-8').read().strip()
-        m = re.search(r'(?m)^P:(\S+)$', stanza)
-        if not m:
-            raise SystemExit('缺少 P: 字段: ' + name)
-        pkgname = m.group(1)
-        # 1) 合并文件（跳过 apk 自身的数据库、arch/world 与签名 sidecar）
-        skip_top = {'lib', 'etc', 'var'}
-        for dirpath, dirs, files in os.walk(t):
-            rel_dir = os.path.relpath(dirpath, t)
+        subprocess.run([apk, 'extract', '--allow-untrusted', path], cwd=tmp, check=True,
+                       stdout=subprocess.DEVNULL)
+        pdir = os.path.join(tmp, 'lib/apk/packages')
+        lists = [f for f in os.listdir(pdir) if f.endswith('.list')] if os.path.isdir(pdir) else []
+        if len(lists) != 1:
+            raise SystemExit('无法从 %s 解析包名 (lists=%s)' % (name, lists))
+        pkgname = lists[0][:-5]
+        # 从文件名提取版本与架构: <name>-<version>_<arch>.apk
+        stem = name[:-4]
+        m = re.match(r'^(.+?)-([0-9].*)_(aarch64_[\w-]+|noarch|all)$', stem)
+        if m:
+            version, arch = m.group(2), m.group(3)
+        else:
+            m2 = re.match(r'^(.+?)-([0-9].*)$', stem)
+            version, arch = (m2.group(2), 'aarch64_generic') if m2 else ('0', 'aarch64_generic')
+        payload = []
+        for dirpath, dirs, files in os.walk(tmp):
+            rel_dir = os.path.relpath(dirpath, tmp)
+            if rel_dir == 'lib/apk/packages' or rel_dir.startswith('lib/apk/packages/'):
+                continue
             for fn in files:
-                full = os.path.join(dirpath, fn)
                 rel = os.path.normpath(os.path.join(rel_dir, fn))
-                if rel.startswith('lib/apk/db/') or rel in ('etc/apk/world', 'etc/apk/arch') \
-                   or rel.startswith('var/log/') or '.SIGN.RSA' in fn:
+                if rel.startswith('lib/apk/db/') or rel in ('etc/apk/world', 'etc/apk/arch'):
                     continue
                 dst = os.path.join(root, rel)
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 if os.path.lexists(dst):
                     os.remove(dst)
-                shutil.copy2(full, dst)
-        # 2) 更新 /lib/apk/db/installed：同名包替换，否则追加
+                shutil.copy2(os.path.join(dirpath, fn), dst)
+                payload.append(rel)
         db = os.path.join(root, 'lib/apk/db/installed')
         blocks = [b for b in open(db, encoding='utf-8').read().strip().split('\n\n') if b.strip()]
         blocks = [b for b in blocks if not re.search(r'(?m)^P:%s$' % re.escape(pkgname), b)]
-        blocks.append(stanza)
+        blocks.append(install_stanza(pkgname, version, arch, payload))
         with open(db, 'w', encoding='utf-8') as f:
             f.write('\n\n'.join(blocks) + '\n')
-        # 3) 更新 /etc/apk/world
         wf = os.path.join(root, 'etc/apk/world')
         lines = [l.strip() for l in open(wf, encoding='utf-8') if l.strip()]
         lines = [l for l in lines if not re.match(r'^%s([<>=~]|$)' % re.escape(pkgname), l)]
         lines.append(pkgname)
         with open(wf, 'w', encoding='utf-8') as f:
             f.write('\n'.join(sorted(set(lines))) + '\n')
-        print('  合入完成:', pkgname)
+        print('  合入完成:', pkgname, version, len(payload), 'files')
 PY
