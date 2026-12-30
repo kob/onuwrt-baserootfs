@@ -58,7 +58,11 @@ UID, GID = load_ids()
 
 
 def parse_dump(path):
-    out = subprocess.run([apk, 'adbdump', path], capture_output=True, text=True).stdout
+    proc = subprocess.run([apk, 'adbdump', path], capture_output=True, text=True)
+    if proc.returncode != 0 or 'info:' not in proc.stdout:
+        sys.exit('ERROR: apk adbdump 无法解析 %s（rc=%d）：%s'
+                 % (path, proc.returncode, proc.stderr.strip()[:300]))
+    out = proc.stdout
     lines = out.splitlines()
     info, paths = {}, []
     i, section = 0, None
@@ -156,8 +160,11 @@ def build_stanza(path, tmp):
     info, paths = parse_dump(path)
     name = info.get('name') or 'unknown'
     lines = []
-    if info.get('hashes'):
-        lines.append('C:' + q1_hex(info['hashes']))
+    if not name or name == 'unknown':
+        sys.exit('ERROR: 无法解析包名: ' + path)
+    if not info.get('hashes'):
+        sys.exit('ERROR: %s 的 pkginfo 没有 hashes（旧版 apk v2 包？），无法生成 C: 身份，拒绝写入' % path)
+    lines.append('C:' + q1_hex(info['hashes']))
     lines.append('P:' + name)
     lines.append('V:' + info.get('version', '0'))
     lines.append('A:' + info.get('arch', 'aarch64_generic'))
@@ -263,4 +270,16 @@ for path in apks:
         update_db(stanza, pkgname)
         update_world(pkgname)
         print('  合入完成:', pkgname, version, count, 'files')
+
+# 落库后自检：每个条目必须有 C: 身份，且 apk 能真正读出整库
+db = os.path.join(root, 'lib/apk/db/installed')
+blocks = [b for b in open(db, encoding='utf-8').read().split('\n\n') if b.strip()]
+bad = [b.split('\n')[0] for b in blocks if not b.startswith('C:')]
+if bad:
+    sys.exit('ERROR: 以下条目缺 C: 身份: ' + ', '.join(bad[:5]))
+chk = subprocess.run([apk, '-p', root, '--allow-untrusted', 'info'],
+                     capture_output=True, text=True)
+if chk.returncode != 0:
+    sys.exit('ERROR: apk 读取生成的数据库失败: ' + chk.stderr.strip()[:400])
+print('数据库自检通过：%d 个包，全部含 C: 身份' % len(blocks))
 PY
